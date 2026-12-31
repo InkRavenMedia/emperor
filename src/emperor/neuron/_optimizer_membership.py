@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, NotRequired, TypeAlias, TypedDict, cast
 from torch import nn
 from torch.optim import Optimizer
 
+from emperor.neuron._learning.batch import LocalLearningBatch
 from emperor.neuron._update import VisitOptimizer
 from emperor.neuron._validation.optimizer_sync import OptimizerMembershipValidator
 
@@ -136,8 +137,9 @@ class OptimizerMembershipChange:
         self.optimizers = optimizers
         self.registered_ids = registered_ids
         self.private_ids = VisitOptimizer.private_ids(module)
+        self.student_ids = LocalLearningBatch.student_parameter_ids(module)
         self.VALIDATOR.validate_private_parameter_exclusion(
-            self.private_ids, self.__parameter_locations()
+            self.private_ids, self.student_ids, self.__parameter_locations()
         )
         self.parameters_by_name = dict(module.named_parameters(remove_duplicate=False))
         self.names_by_id: dict[int, str] = {}
@@ -161,6 +163,7 @@ class OptimizerMembershipChange:
             for ids in previous.parameter_ids.values()
             for parameter_id in ids
         }
+        self.retired_names: dict[int, str] = {}
         self.replacements = self.__same_name_replacements()
         self.external_alias_ids, self.stale_ids = self.__classify_departures()
 
@@ -208,7 +211,9 @@ class OptimizerMembershipChange:
 
     def assign_new_parameters(self) -> OptimizerMembership:
         locations = self.__parameter_locations()
-        pending = self.live_ids.difference(locations, self.private_ids)
+        pending = self.live_ids.difference(
+            locations, self.private_ids, self.student_ids
+        )
         signatures = {
             id(cluster): OptimizerMembership.cluster_signature(cluster)
             for cluster in self.clusters
@@ -237,7 +242,7 @@ class OptimizerMembershipChange:
         if self.registered_ids is None:
             return set()
         managed = self.live_ids.union(self.external_alias_ids)
-        managed.difference_update(self.registered_ids)
+        managed.difference_update(self.registered_ids, self.student_ids)
         return managed
 
     @staticmethod
@@ -264,6 +269,7 @@ class OptimizerMembershipChange:
                 old_id is None
                 or old_id not in self.previous_ids
                 or id(parameter) in self.private_ids
+                or id(parameter) in self.student_ids
             ):
                 continue
             if id(parameter) in self.live_ids and id(parameter) not in locations:
@@ -294,6 +300,52 @@ class OptimizerMembershipChange:
             owner = replacement_owners.get(parameter_id)
             if owner is not None:
                 replacements.setdefault(owner, []).append(parameter)
+        # A promoted architecture can change every role, including the first
+        # parameter's name. Move the entire group segment into its prior slot.
+        paths: dict[int, str] = {}
+        for cluster in self.clusters:
+            if not cluster.checkpoint_removed_parameter_ids:
+                continue
+            for site in cluster.cluster.values():
+                roles: dict[int, str] | None = getattr(
+                    site, "retired_processor_roles", None
+                )
+                if not roles:
+                    continue
+                retired = (
+                    cluster.checkpoint_removed_parameter_ids.intersection(
+                        roles, locations
+                    )
+                    - self.live_ids
+                )
+                if not retired:
+                    continue
+                if not paths:
+                    paths = {
+                        id(module): name
+                        for name, module in cast(
+                            "Iterator[tuple[str, nn.Module]]",
+                            self.module.named_modules(),
+                        )
+                    }
+                for key in retired:
+                    self.retired_names[key] = f"{paths[id(site)]}.{roles[key]}"
+                groups = {
+                    (id(opt), id(group))
+                    for key in retired
+                    for opt, group in locations[key]
+                }
+                self.VALIDATOR.validate_replacement_owners(groups)
+                for key in retired:
+                    replacements.pop(key, None)
+                first = min(retired, key=optimizer_order.__getitem__)
+                replacements[first] = [
+                    parameter
+                    for role, parameter in site.named_parameters()
+                    if role.startswith(("nucleus.", "sequence_compressor."))
+                    and id(parameter) not in locations
+                    and id(parameter) not in self.student_ids
+                ]
         return replacements
 
     def __retain_group(self, group: _ParameterGroup) -> _RetainedGroup:
@@ -303,7 +355,10 @@ class OptimizerMembershipChange:
         labels = cast(list[str] | None, labels)
         canonical = labels is not None and all(
             self.previous.names_by_id.get(
-                id(parameter), self.names_by_id.get(id(parameter))
+                id(parameter),
+                self.retired_names.get(
+                    id(parameter), self.names_by_id.get(id(parameter))
+                ),
             )
             == label
             for parameter, label in zip(parameters, labels, strict=True)
@@ -343,8 +398,10 @@ class OptimizerMembershipChange:
         signatures: dict[int, _ClusterSignature],
     ) -> None:
         by_path: _PathOwners = {}
-        for prefix, signature in self.__cluster_paths(signatures, pending):
-            self.__plan_cluster_roles(prefix, signature, locations, pending, by_path)
+        for prefix, cluster in self.__cluster_paths(pending):
+            self.__plan_cluster_roles(
+                prefix, signatures[id(cluster)], locations, pending, by_path, cluster
+            )
 
         owners: dict[int, _GroupOwners] = {}
         for parameter_id, groups in by_path.values():
@@ -353,13 +410,11 @@ class OptimizerMembershipChange:
             owners[parameter_id] = groups
         self.__apply_role_owners(owners, locations)
 
-    def __cluster_paths(
-        self, signatures: dict[int, _ClusterSignature], pending: set[int]
-    ) -> Iterator[tuple[str, _ClusterSignature]]:
+    def __cluster_paths(self, pending: set[int]) -> Iterator[tuple[str, NeuronCluster]]:
         active = {
-            key: signature
-            for key, signature in signatures.items()
-            if not self.parameter_ids[key].isdisjoint(pending)
+            id(cluster): cluster
+            for cluster in self.clusters
+            if not self.parameter_ids[id(cluster)].isdisjoint(pending)
         }
         if len(active) == 1:
             yield "", next(iter(active.values()))
@@ -373,19 +428,19 @@ class OptimizerMembershipChange:
             if id(module) in active:
                 yield (f"{path}." if path else ""), active[id(module)]
 
-    @classmethod
     def __plan_cluster_roles(
-        cls,
+        self,
         prefix: str,
         signature: _ClusterSignature,
         locations: _ParameterLocations,
         pending: set[int],
         by_path: _PathOwners,
+        cluster: NeuronCluster,
     ) -> None:
         owners: dict[str, _GroupOwners] = {}
         missing: dict[str, list[tuple[str, int]]] = {}
         for name, parameter_id, _ in signature:
-            role = cls.__neuron_role(name)
+            role = self.__neuron_role(name)
             if role is None:
                 continue
             if parameter_id in pending:
@@ -393,6 +448,7 @@ class OptimizerMembershipChange:
             for optimizer, group in locations.get(parameter_id, []):
                 owners.setdefault(role, {})[id(optimizer), id(group)] = optimizer, group
 
+        regional = self.__regional_processor_owners(cluster, locations)
         for role, registrations in missing.items():
             if role in owners:
                 for path, parameter_id in registrations:
@@ -406,6 +462,43 @@ class OptimizerMembershipChange:
             if inherited:
                 for path, parameter_id in registrations:
                     by_path.setdefault(path, (parameter_id, inherited))
+            else:
+                for path, parameter_id in registrations:
+                    if parameter_id in regional:
+                        by_path[path] = parameter_id, regional[parameter_id]
+
+    def __regional_processor_owners(
+        self, cluster: NeuronCluster, locations: _ParameterLocations
+    ) -> dict[int, _GroupOwners]:
+        """Infer previously unseen roles only for newly added whole neurons."""
+        if not getattr(cluster, "nucleus_regions", None):
+            return {}
+        previous = self.previous.neuron_names.get(id(cluster), set())
+        new_ids: set[int] = set()
+        processor_owners: _GroupOwners = {}
+        for name, neuron in cluster.cluster.items():
+            added = name not in previous and not any(
+                id(parameter) in locations for parameter in neuron.parameters()
+            )
+            for role, parameter in neuron.named_parameters():
+                # A nested cluster's students also appear below the outer nucleus.
+                if id(parameter) in self.student_ids or not role.startswith(
+                    ("nucleus.", "sequence_compressor.")
+                ):
+                    continue
+                if added:
+                    new_ids.add(id(parameter))
+                    continue
+                if parameter.requires_grad and id(parameter) not in locations:
+                    return {}
+                for optimizer, group in locations.get(id(parameter), []):
+                    processor_owners[id(optimizer), id(group)] = optimizer, group
+        # A parameterless core can still establish a single cluster-wide group.
+        if not processor_owners:
+            for parameter in self.cluster_parameters[id(cluster)]:
+                for optimizer, group in locations.get(id(parameter), []):
+                    processor_owners[id(optimizer), id(group)] = optimizer, group
+        return dict.fromkeys(new_ids, processor_owners)
 
     def __apply_role_owners(
         self, owners: dict[int, _GroupOwners], locations: _ParameterLocations
@@ -486,6 +579,7 @@ class OptimizerMembershipChange:
                 if parameter.requires_grad
                 and id(parameter) not in locations
                 and id(parameter) not in self.private_ids
+                and id(parameter) not in self.student_ids
                 and id(parameter) not in reported
             }
             if missing:

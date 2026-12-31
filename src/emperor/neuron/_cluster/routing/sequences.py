@@ -145,6 +145,8 @@ class SequenceRouting:
                     SequenceTokens.compact_history(history)
             context.called_neuron_names.add(name)
             neuron = self.owner.cluster[name]
+            if context.usage is not None:
+                context.usage.begin(neuron)
             if scope is None:
                 state = neuron(state)
             else:

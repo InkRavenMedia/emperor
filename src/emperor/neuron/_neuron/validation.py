@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import torch
@@ -9,6 +10,7 @@ from emperor._validation import DistributedForward, ValidatorBase
 from emperor.compression import Compression, CompressionAxisOptions, CompressionConfig
 from emperor.layers import AttentionResidualConfig
 from emperor.neuron._axons.validation import AxonsValidator
+from emperor.neuron._evolution.validation import NucleusPromotionValidator
 from emperor.neuron._nucleus.validation import NucleusValidator
 from emperor.neuron._terminal.validation import Validator
 from emperor.neuron._validation.common import NeuronValidationMixin
@@ -17,11 +19,13 @@ from emperor.supervision import SupervisionConfig
 if TYPE_CHECKING:
     from emperor.config import ConfigBase
     from emperor.neuron._config import NeuronConfig
-    from emperor.neuron._neuron.core import Neuron
+    from emperor.neuron._neuron.core import Neuron, SequenceState
+    from emperor.neuron._nucleus import Nucleus
 
 
 class NeuronValidator(ValidatorBase, NeuronValidationMixin):
     AXONS_VALIDATOR = AxonsValidator
+    PROMOTION_VALIDATOR = NucleusPromotionValidator
     NUCLEUS_VALIDATOR = NucleusValidator
     TERMINAL_VALIDATOR = Validator
 
@@ -134,6 +138,130 @@ class NeuronValidator(ValidatorBase, NeuronValidationMixin):
                     f"input_dim={terminal_input_dim}."
                 )
 
+    @staticmethod
+    def validate_manual_attachment(model: Neuron) -> None:
+        from emperor.sampler import RoutingBatch
+
+        if model.boundary.busy or RoutingBatch.in_backward():
+            raise RuntimeError(
+                "Attach a student between batches after completing backward."
+            )
+        if torch.is_inference_mode_enabled():
+            raise RuntimeError("Attach a trainable student outside inference mode.")
+        if (
+            torch.distributed.is_initialized()
+            and torch.distributed.get_world_size() > 1
+        ):
+            raise RuntimeError("Student attachment requires a single rank.")
+        if model.student_requires_preparation:
+            raise RuntimeError(
+                "Use cluster.prepare_student for this configured region."
+            )
+
+    @classmethod
+    def validate_student_config(cls, model: Neuron, config: object) -> None:
+        from emperor.neuron._config import NucleusConfig
+
+        if model.student is not None:
+            raise RuntimeError("The neuron already has an attached student.")
+        if not isinstance(config, NucleusConfig):
+            raise TypeError("attach_student requires a NucleusConfig.")
+        cls.validate_nucleus_model_dimensions(replace(model.cfg, nucleus_config=config))
+        if getattr(config.model_config, "embedding_dim", None) not in (
+            None,
+            model.terminal.input_dim,
+        ):
+            raise ValueError("Student embedding_dim must match terminal input_dim.")
+
+    @staticmethod
+    def validate_regional_signal(source: Tensor, output: Tensor) -> None:
+        # A width-one result would otherwise broadcast over the entire route.
+        if output.shape != source.shape:
+            raise ValueError("A regional nucleus must preserve the signal shape.")
+
+    @staticmethod
+    def validate_regional_sequence(source: SequenceState, result: object) -> None:
+        if not isinstance(result, type(source)):
+            raise TypeError("A regional nucleus must preserve the sequence state type.")
+        hidden = result.hidden
+        if (
+            hidden.ndim != 3
+            or hidden.size(0) != source.hidden.size(0)
+            or hidden.size(-1) != source.hidden.size(-1)
+        ):
+            raise ValueError(
+                "A regional nucleus must preserve batch and feature dimensions."
+            )
+
+    @staticmethod
+    def validate_student(model: Neuron, student: object) -> None:
+        from emperor.neuron._nucleus import Nucleus
+
+        if not isinstance(student, Nucleus):
+            raise TypeError("The student config must build a Nucleus.")
+        if not any(parameter.requires_grad for parameter in student.parameters()):
+            raise ValueError("The student requires trainable parameters.")
+        shared_parameters = set(model.parameters()).intersection(student.parameters())
+        shared_buffers = set(model.buffers()).intersection(student.buffers())
+        if shared_parameters or shared_buffers:
+            raise ValueError(
+                "The student must have independent parameters and buffers."
+            )
+
+    @staticmethod
+    def validate_student_attached(student: Nucleus | None) -> None:
+        if student is None:
+            raise RuntimeError("Call attach_student before computing imitation_loss.")
+
+    @staticmethod
+    def validate_reference_topology(children: tuple[torch.nn.Module, ...]) -> None:
+        from emperor.neuron._cluster.model import NeuronCluster
+
+        # A reference pass can isolate counter buffers but cannot undo births or pruning.
+        for child in children:
+            if (
+                isinstance(child, NeuronCluster)
+                and child.training
+                and (
+                    child.growth_threshold is not None
+                    or child.pruning_threshold is not None
+                    or child.tracks_usage
+                )
+            ):
+                raise RuntimeError(
+                    "Call eval() on nested clusters with growth, pruning or usage tracking before imitation."
+                )
+
+    @staticmethod
+    def validate_imitation_context(state: SequenceState) -> None:
+        controller = getattr(state, "controller_state", None)
+        if controller is not None and not isinstance(controller, Tensor):
+            raise TypeError("Imitation requires a tensor controller state or None.")
+
+    @classmethod
+    def validate_imitation_sequence(
+        cls, source: SequenceState, target: object, output: object
+    ) -> None:
+        if not isinstance(target, type(source)) or not isinstance(output, type(source)):
+            raise TypeError("Both nuclei must return the input sequence state type.")
+        cls.validate_imitation_outputs(source.hidden, target.hidden, output.hidden)
+        if not torch.equal(
+            target.resolve_expansion_padding_mask(),
+            output.resolve_expansion_padding_mask(),
+        ):
+            raise ValueError("Imitation requires matching output token positions.")
+
+    @staticmethod
+    def validate_imitation_outputs(
+        source: Tensor, target: object, output: object
+    ) -> None:
+        if not isinstance(target, Tensor) or not isinstance(output, Tensor):
+            raise TypeError("Both nuclei must return tensor processing outputs.")
+        if target.shape != source.shape or output.shape != source.shape:
+            raise ValueError(
+                "Imitation requires both outputs to match the input shape."
+            )
+
     @classmethod
     def validate_axons_memory_dimensions(cls, cfg: NeuronConfig) -> None:
         assert cfg.axons_config is not None and cfg.terminal_config is not None
@@ -202,4 +330,109 @@ class NeuronValidator(ValidatorBase, NeuronValidationMixin):
         if model.sequence_compressor is not None:
             raise ValueError(
                 "Neuron sequence compression requires whole-sequence input."
+            )
+
+    @staticmethod
+    def validate_change_boundary(site: Neuron, *, clustered: bool = False) -> None:
+        from emperor.sampler import RoutingBatch
+
+        if site.boundary.clustered and not clustered:
+            raise RuntimeError(
+                "Use the owning cluster for nucleus replacement and discard."
+            )
+        if (
+            site.boundary.busy
+            or RoutingBatch.in_backward()
+            or torch.is_inference_mode_enabled()
+        ):
+            raise RuntimeError(
+                "Finish forward and backward before changing a nucleus between batches."
+            )
+        if site.feedback is not None or site.updates is not None:
+            raise RuntimeError("Replacement requires ordinary end-to-end learning.")
+        if (
+            torch.distributed.is_initialized()
+            and torch.distributed.get_world_size() > 1
+        ):
+            raise RuntimeError("Nucleus replacement requires a single rank.")
+
+    @classmethod
+    def validate_student_optimizer(
+        cls, site: Neuron, optimizer: torch.optim.Optimizer
+    ) -> None:
+        student = site.student
+        cls.validate_student_attached(student)
+        assert student is not None
+        if not student.training or not torch.is_grad_enabled():
+            raise RuntimeError(
+                "train_student requires a training student with gradients enabled."
+            )
+        if (
+            site.boundary.busy
+            or torch.distributed.is_initialized()
+            and torch.distributed.get_world_size() > 1
+        ):
+            raise RuntimeError("Train a student between batches on one rank.")
+        actual = [p for group in optimizer.param_groups for p in group["params"]]
+        expected = set(student.parameters())
+        owners = set(actual)
+        if (
+            len(actual) != len(owners)
+            or not owners <= expected
+            or not expected.issuperset(optimizer.state)
+            or not all(p in owners for p in expected if p.requires_grad)
+        ):
+            raise ValueError(
+                "A student optimizer must own only this student and cover its trainable parameters."
+            )
+
+    @classmethod
+    def validate_student_batch(cls, source: Tensor | SequenceState) -> None:
+        if isinstance(source, Tensor):
+            if not source.numel():
+                raise ValueError("A student step requires a nonempty input.")
+            return
+        cls.validate_sequence_state("Neuron imitation input", source)
+        if not (~source.resolve_expansion_padding_mask()).any():
+            raise ValueError("A student step requires at least one valid token.")
+
+    @staticmethod
+    def validate_student_loss(loss: Tensor) -> None:
+        if not torch.isfinite(loss):
+            raise ValueError("Student imitation loss must be finite.")
+
+    @staticmethod
+    def validate_student_gradients(student: Nucleus) -> None:
+        gradients = [p.grad for p in student.parameters() if p.grad is not None]
+        if (
+            not gradients
+            or not torch.stack([torch.isfinite(g).all() for g in gradients]).all()
+        ):
+            raise ValueError("Student imitation needs finite gradients.")
+
+    @staticmethod
+    def validate_student_update(optimizer: torch.optim.Optimizer) -> None:
+        # Even finite gradients can overflow a moment or the parameter itself.
+        # A CPU step counter may accompany device-local weights and moments.
+        checks: dict[torch.device, list[Tensor]] = {}
+        for group in optimizer.param_groups:
+            for parameter in group["params"]:
+                if parameter.grad is None:
+                    continue
+                state = optimizer.state.get(parameter, {})
+                for value in (parameter, *state.values()):
+                    if isinstance(value, Tensor) and value.is_floating_point():
+                        checks.setdefault(value.device, []).append(
+                            torch.isfinite(value.detach()).all()
+                        )
+        if any(not torch.stack(values).all() for values in checks.values()):
+            raise ValueError("Student weights and optimizer state must stay finite.")
+
+    @staticmethod
+    def validate_replacement_replay() -> None:
+        from emperor.sampler import RoutingBatch
+
+        if RoutingBatch.in_backward():
+            raise RuntimeError(
+                "Nucleus replacement does not support activation checkpoint replay."
             )

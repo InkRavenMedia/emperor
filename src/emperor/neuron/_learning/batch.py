@@ -65,10 +65,23 @@ class LocalLearningBatch:
         return batch._token
 
     @staticmethod
-    def outer_parameters(module: nn.Module) -> Iterator[nn.Parameter]:
+    def student_parameter_ids(module: nn.Module) -> set[int]:
+        from emperor.neuron._neuron.core import Neuron
+
+        return {
+            id(parameter)
+            for site in module.modules()
+            if isinstance(site, Neuron) and site.student is not None
+            for parameter in site.student.parameters()
+        }
+
+    @classmethod
+    def outer_parameters(cls, module: nn.Module) -> Iterator[nn.Parameter]:
+        """Yield task parameters in registration order, excluding visit and student optimizers."""
         from emperor.neuron._update import VisitOptimizer
 
         private = VisitOptimizer.private_ids(module)
+        private.update(cls.student_parameter_ids(module))
         return (p for p in module.parameters() if id(p) not in private)
 
     def supervise(self) -> int:

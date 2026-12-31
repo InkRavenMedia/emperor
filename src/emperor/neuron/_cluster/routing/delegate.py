@@ -187,6 +187,8 @@ class ClusterRoutingDelegate:
             source_hidden.device
         ):
             neuron = self.__owner.cluster[neuron_name]
+            if forward_context.usage is not None:
+                forward_context.usage.begin(neuron)
             processed_branch_output = self.process_neuron(
                 neuron,
                 source_hidden.index_select(0, batch_index_tensor),

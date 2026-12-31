@@ -73,8 +73,26 @@ class NeuronBirth:
         grown_neuron: Neuron,
         parent_neuron: Neuron,
     ) -> Neuron:
-        grown_parameters = dict(grown_neuron.named_parameters(remove_duplicate=False))
-        parent_parameters = dict(parent_neuron.named_parameters(remove_duplicate=False))
+        # Matching names can have different meanings (and shapes) across regions.
+        # Keep the new nucleus intact and still inherit the shared routing heads.
+        excluded = ("student.",)
+        if hasattr(parent_neuron, "active_identity") or getattr(
+            grown_neuron, "nucleus_region_index", None
+        ) != getattr(parent_neuron, "nucleus_region_index", None):
+            # The compressor's scorer can use the nucleus's adaptive linear template.
+            excluded += ("nucleus.", "sequence_compressor.")
+        grown_parameters = {
+            name: parameter
+            for name, parameter in grown_neuron.named_parameters(remove_duplicate=False)
+            if not name.startswith(excluded)
+        }
+        parent_parameters = {
+            name: parameter
+            for name, parameter in parent_neuron.named_parameters(
+                remove_duplicate=False
+            )
+            if not name.startswith(excluded)
+        }
         self.VALIDATOR.validate_parameter_roles(grown_parameters, parent_parameters)
 
         copied_sources_by_grown_parameter_id: dict[int, int] = {}
