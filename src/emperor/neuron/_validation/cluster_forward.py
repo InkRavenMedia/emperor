@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 import torch
@@ -19,6 +20,82 @@ if TYPE_CHECKING:
 class ClusterForwardValidationMixin(NeuronValidationMixin):
     NEURON_VALIDATOR = NeuronValidator
     SEQUENCE_VALIDATOR = SequenceRoutingValidator
+
+    @classmethod
+    def validate_attention_memory_ownership(
+        cls,
+        memory_roles: Mapping[tuple[torch.device, int], int],
+        active_roles: Mapping[tuple[torch.device, int], int],
+        cluster_roles: Mapping[tuple[torch.device, int], int],
+    ) -> None:
+        if not memory_roles:
+            raise ValueError(
+                "The active nucleus has no attention source memory parameters."
+            )
+        if any(active_roles.get(key) != count for key, count in memory_roles.items()):
+            raise ValueError(
+                "Attention source memory parameters cannot be shared with a frozen role."
+            )
+        cls.validate_frozen_ownership(active_roles, cluster_roles)
+
+    @staticmethod
+    def validate_frozen_ownership(
+        active_roles: Mapping[tuple[torch.device, int], int],
+        cluster_roles: Mapping[tuple[torch.device, int], int],
+    ) -> None:
+        if any(cluster_roles.get(key) != count for key, count in active_roles.items()):
+            raise ValueError(
+                "A protected neuron cannot share parameters "
+                "with its student, another neuron or a cluster-owned component."
+            )
+
+    @staticmethod
+    def validate_memory_trainability(
+        parameters: Mapping[torch.nn.Parameter, tuple[torch.device, int]],
+        memory_ids: set[tuple[torch.device, int]],
+    ) -> None:
+        # A distinct view can carry a different requires_grad flag while
+        # sharing the same memory weights with an optimizer-visible tensor.
+        flags: dict[tuple[torch.device, int], bool] = {}
+        for parameter, key in parameters.items():
+            if key in memory_ids:
+                trainable = parameter.requires_grad
+                if flags.setdefault(key, trainable) != trainable:
+                    raise ValueError(
+                        "Trainable attention memory cannot share storage with a frozen parameter."
+                    )
+
+    @staticmethod
+    def validate_usage_tracking(freezing: bool = False) -> None:
+        from emperor.sampler import RoutingBatch
+
+        if (
+            torch.distributed.is_available()
+            and torch.distributed.is_initialized()
+            and torch.distributed.get_world_size() > 1
+        ):
+            raise ValueError("Regional usage tracking requires single-rank training.")
+        if freezing and RoutingBatch.in_backward():
+            raise RuntimeError(
+                "Regional freezing, evolution and replacement do not support activation checkpoint replay."
+            )
+
+    @classmethod
+    def validate_usage_boundary(cls, in_forward: bool) -> None:
+        from emperor.neuron._learning.batch import LocalLearningBatch
+        from emperor.sampler import RoutingBatch
+
+        cls.validate_usage_tracking()
+        if (
+            in_forward
+            or RoutingBatch.in_backward()
+            or torch.is_inference_mode_enabled()
+            or LocalLearningBatch.is_active()
+        ):
+            raise RuntimeError(
+                "Change a neuron's policy between batches, outside forward, backward, "
+                "local learning and inference mode."
+            )
 
     @staticmethod
     def validate_conditional_forward(model: "NeuronCluster") -> None:

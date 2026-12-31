@@ -156,6 +156,8 @@ class SequenceVisits:
         loss = None
         for name, rows, slots in groups.indices(coordinates.device):
             neuron = self.owner.cluster[name]
+            if self.context.usage is not None:
+                self.context.usage.begin(neuron)
             incoming = tokens.rows(rows)
             if scope is None or self.owner.beam_width > 1:
                 result = self.process_neuron(neuron, incoming)

@@ -1,6 +1,6 @@
 import hashlib
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from typing import TYPE_CHECKING, cast
 
 from emperor.compression import CompressionConfig
@@ -39,6 +39,89 @@ class NucleusConfig(ConfigBase):
         from emperor.neuron._nucleus import Nucleus
 
         return Nucleus
+
+
+@dataclass
+class NeuronEvolutionStage(ConfigBase):
+    """One explicitly promoted capacity target at a cumulative usage threshold."""
+
+    after_batches: int = field(
+        metadata={
+            "help": "Distinct routed training batches at this site before preparation."
+        }
+    )
+    nucleus_config: NucleusConfig = field(
+        metadata={"help": "Complete compatible target processor."}
+    )
+    initialization: str = field(
+        default="fresh",
+        metadata={
+            "help": "Fresh weights, mean of existing experts, or copy of expert zero."
+        },
+    )
+    introduction_batches: int = field(
+        default=0,
+        metadata={
+            "help": "Positive ramp length for mean/copy expansion. Zero gives full contributions immediately."
+        },
+    )
+    imitation_batches: int | None = optional_field(
+        "Minimum explicit student optimizer steps before promotion."
+    )
+    tolerance: float | None = optional_field(
+        "Maximum held-out mean squared error permitted at promotion."
+    )
+
+
+@dataclass
+class NeuronRegionConfig(ConfigBase):
+    """Replace only the nucleus in a one-based, inclusive (x, y, z) box."""
+
+    minimum: tuple[int, int, int]
+    maximum: tuple[int, int, int]
+    nucleus_config: NucleusConfig
+    student_after_batches: int | None = optional_field(
+        "Training batches routed to this neuron before explicit preparation is "
+        "allowed. Set together with student_config to opt in."
+    )
+    student_config: NucleusConfig | None = optional_field(
+        "The one permitted student for prepare_student. Promotion is explicit."
+    )
+    freeze_after_batches: int | None = optional_field(
+        "Allow the first N routed training batches to update this neuron's "
+        "own parameters. Further visits preserve input gradients by default."
+    )
+    update_interval_batches: int | None = optional_field(
+        "After the freeze threshold, allow every kth received batch to update."
+    )
+    detach_frozen_output: bool | None = optional_field(
+        "Also detach the outgoing hidden signal on frozen batches."
+    )
+    train_attention_source_memory: bool | None = optional_field(
+        "On frozen batches keep training the active nucleus's attention source "
+        "memory generator and learned context. Requires a connected output."
+    )
+
+    evolution_stages: tuple[NeuronEvolutionStage, ...] | None = optional_field(
+        "Ordered capacity targets with strictly increasing cumulative usage thresholds. "
+        "Use instead of the single student_config option."
+    )
+
+    @property
+    def tracks_usage(self) -> bool:
+        return (
+            bool(self.evolution_stages)
+            or self.student_config is not None
+            or self.freeze_after_batches is not None
+        )
+
+    def contains(self, position: tuple[int, int, int]) -> bool:
+        return all(
+            low <= coordinate <= high
+            for low, coordinate, high in zip(
+                self.minimum, position, self.maximum, strict=True
+            )
+        )
 
 
 @dataclass
@@ -256,7 +339,8 @@ class NeuronClusterConfig(ConfigBase):
     mitosis_initialization_flag: bool | None = optional_field(
         "When True, a grown neuron copies the grown-from neuron's parameters "
         "perturbed by 1% relative gaussian noise instead of using a fresh "
-        "initialization. Requires growth_threshold. Defaults to False."
+        "initialization. Across regions the nucleus starts fresh. Attached "
+        "students are never inherited. Requires growth_threshold. Defaults to False."
     )
     halting_config: HaltingConfig | None = optional_field(
         "Optional route halting template. Learned sequences support stick "
@@ -298,6 +382,54 @@ class NeuronClusterConfig(ConfigBase):
         "Neuron a separate ACT gate for learned encoder sequences with RAW "
         "continuation and beam width one. The image retains its route state."
     )
+    nucleus_regions: (
+        tuple[NeuronRegionConfig, ...] | list[NeuronRegionConfig] | None
+    ) = optional_field(
+        "Ordered, inclusive boxes in one-based (x, y, z) grid coordinates. "
+        "The first matching region selects the nucleus at creation. Unmatched "
+        "positions use neuron_config.nucleus_config. Omit for a uniform cluster."
+    )
+
+    def region_identity(self) -> bytes:
+        """Include non-tensor settings such as loop limits and expert selection."""
+        assert self.neuron_config is not None
+        contract = (
+            "nucleus-regions-v1",
+            self.neuron_config.nucleus_config,
+            tuple(self.nucleus_regions or ()),
+        )
+        return self.architecture_identity(contract)
+
+    @classmethod
+    def architecture_identity(cls, contract: object) -> bytes:
+        stable = re.sub(r" at 0x[0-9a-fA-F]+>", ">", repr(cls.__region_value(contract)))
+        return hashlib.sha256(stable.encode()).digest()
+
+    @classmethod
+    def __region_value(cls, value: object) -> object:
+        # Some architecture settings (including compression) have repr=False.
+        if is_dataclass(value) and not isinstance(value, type):
+            return (
+                type(value).__module__,
+                type(value).__qualname__,
+                tuple(
+                    (item.name, cls.__region_value(getattr(value, item.name)))
+                    for item in fields(value)
+                    if item.init
+                    and (
+                        item.name
+                        not in ("train_attention_source_memory", "evolution_stages")
+                        or getattr(value, item.name)
+                    )
+                ),
+            )
+        if isinstance(value, (tuple, list)):
+            items = cast(tuple[object, ...] | list[object], value)
+            return tuple(cls.__region_value(item) for item in items)
+        if isinstance(value, dict):
+            mapping = cast(dict[str, object], value)
+            return {key: cls.__region_value(mapping[key]) for key in sorted(mapping)}
+        return value
 
     def learning_identity(self) -> str:
         self.VALIDATOR.validate_learning_identity_config(self.learning_config)

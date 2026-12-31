@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -194,8 +194,12 @@ class NeuronSchedulerMutationTransaction:
         for scheduler in schedulers:
             self._snapshots.capture_live(scheduler)
 
-    def commit(self) -> None:
-        self._snapshots = _SchedulerSnapshots()
+    def commit(self, *, commit_optimizer: Callable[[], None] | None = None) -> None:
+        # A processor swap keeps both snapshots until all fallible work is done.
+        released = _SchedulerSnapshots()
+        if commit_optimizer is not None:
+            commit_optimizer()
+        self._snapshots = released
 
     def clear(self) -> None:
         self._snapshots.restore()

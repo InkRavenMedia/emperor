@@ -30,6 +30,13 @@ class OptimizerSyncValidator:
             return
         if clusters is None:
             clusters = find_clusters(pl_module)
+        if getattr(trainer, "accumulate_grad_batches", 1) != 1 and any(
+            getattr(cluster, "freezes_neurons", False) for cluster in clusters
+        ):
+            raise RuntimeError(
+                "Regional freezing requires one optimizer step per batch. "
+                "Set accumulate_grad_batches=1."
+            )
         if not any(
             getattr(cluster, "growth_threshold", None) is not None
             or getattr(cluster, "pruning_threshold", None) is not None
@@ -109,11 +116,16 @@ class OptimizerSyncValidator:
 class OptimizerMembershipValidator:
     @staticmethod
     def validate_private_parameter_exclusion(
-        private_ids: set[int], locations: Mapping[int, object]
+        private_ids: set[int], student_ids: set[int], locations: Mapping[int, object]
     ) -> None:
         if private_ids.intersection(locations):
             raise RuntimeError(
                 "The outer optimizer contains private Neuron parameters."
+            )
+        if student_ids.intersection(locations):
+            raise RuntimeError(
+                "The task optimizer contains student parameters. Build it with "
+                "LocalLearningBatch.outer_parameters(module) and optimize the student separately."
             )
 
     @staticmethod
