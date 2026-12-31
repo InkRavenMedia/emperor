@@ -53,11 +53,13 @@ EXPECTED_EXPORTS = (
     "ExpertWeightingPositionOptions",
     "RoutingInitializationMode",
     "MixtureOfExpertsLayerState",
+    "SoftExpertExpansion",
 )
 EXPECTED_OWNERS = {
     **{name: "emperor.experts._config" for name in EXPECTED_EXPORTS[:8]},
     **{name: "emperor.experts._options" for name in EXPECTED_EXPORTS[8:11]},
     "MixtureOfExpertsLayerState": "emperor.experts._state",
+    "SoftExpertExpansion": "emperor.experts._expansion",
 }
 MIXTURE_CONFIG_FIELDS = (
     "input_dim",

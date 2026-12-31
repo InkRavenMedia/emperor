@@ -19,6 +19,8 @@ class SoftRoutingResult(NamedTuple):
 
 class SoftMoERouter(Module):
     VALIDATOR = SoftMoEValidator
+    # The stage owner restores this optional policy and advances it at boundaries.
+    expert_contribution: tuple[int, float] | None = None
 
     def __init__(
         self, cfg: SoftMoERouterConfig, overrides: SoftMoERouterConfig | None = None
@@ -85,9 +87,17 @@ class SoftMoERouter(Module):
         token_slot_logits, loss = self.__compute_token_slot_logits(
             normalized_token_features, skip_mask
         )
-        return SoftRoutingResult(
-            routing.compute_routing_weights(token_slot_logits), loss
-        )
+        weights = routing.compute_routing_weights(token_slot_logits)
+        if self.expert_contribution is not None:
+            original_count, alpha = self.expert_contribution
+            dispatch, combine = weights
+            # Pooling is independent per slot. Only the mixture over slots changes.
+            original = token_slot_logits[:, :, :original_count].flatten(2)
+            original = routing.mask_inactive_tokens(original.softmax(dim=-1))
+            padding = self.num_slots - original.size(-1)
+            previous = nn.functional.pad(original, (0, padding)).reshape_as(combine)
+            weights = dispatch, torch.lerp(previous, combine, alpha)
+        return SoftRoutingResult(weights, loss)
 
     def __normalize_active_token_features(
         self, routing_token_features: Tensor
