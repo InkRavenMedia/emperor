@@ -8,6 +8,7 @@ from emperor.experts._config import (
     SparseTopKMixtureOfExpertsConfig,
     TokenMixtureOfExpertsConfig,
 )
+from emperor.experts._expansion import SoftExpertExpansion
 from emperor.experts._options import (
     DroppedTokenOptions,
     ExpertWeightingPositionOptions,
@@ -28,4 +29,5 @@ __all__ = (
     "ExpertWeightingPositionOptions",
     "RoutingInitializationMode",
     "MixtureOfExpertsLayerState",
+    "SoftExpertExpansion",
 )
