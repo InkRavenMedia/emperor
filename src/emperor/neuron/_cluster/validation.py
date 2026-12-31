@@ -1,21 +1,27 @@
-import copy
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from emperor._validation import ConfigurationVisit, ValidatorBase
+from emperor._validation import ValidatorBase
 from emperor.neuron._options import (
     NeuronHaltingOwnerOptions,
     NeuronSequenceRoutingOptions,
 )
 from emperor.neuron._validation.cluster_forward import ClusterForwardValidationMixin
+from emperor.neuron._validation.regions import RegionalValidationMixin
 
 if TYPE_CHECKING:
     from emperor.halting import HaltingConfig
     from emperor.neuron._cluster.model import NeuronCluster
-    from emperor.neuron._config import NeuronClusterConfig, NeuronConfig, TerminalConfig
+    from emperor.neuron._config import (
+        NeuronClusterConfig,
+        NeuronConfig,
+        TerminalConfig,
+    )
 
 
-class NeuronClusterValidator(ValidatorBase, ClusterForwardValidationMixin):
+class NeuronClusterValidator(
+    ValidatorBase, ClusterForwardValidationMixin, RegionalValidationMixin
+):
     OPTIONAL_FIELDS = {
         "learning_config",
         "stopping_config",
@@ -36,6 +42,7 @@ class NeuronClusterValidator(ValidatorBase, ClusterForwardValidationMixin):
         "initial_y_axis_total_neurons",
         "initial_z_axis_total_neurons",
         "mitosis_initialization_flag",
+        "nucleus_regions",
         "pruning_threshold",
     }
 
@@ -59,6 +66,7 @@ class NeuronClusterValidator(ValidatorBase, ClusterForwardValidationMixin):
             model.cfg.z_axis_total_neurons,
         )
         cls.validate_initial_grid_dimensions(model.cfg)
+        cls.validate_nucleus_regions(model.cfg)
         cls.validate_positive_integer(
             "max_steps",
             model.cfg.max_steps,
@@ -76,94 +84,6 @@ class NeuronClusterValidator(ValidatorBase, ClusterForwardValidationMixin):
             cls.validate_stopping(model.cfg)
         if model.cfg.learning_config is not None:
             cls.validate_learning(model.cfg)
-
-    @classmethod
-    def validate_expansion(cls, cfg: "NeuronClusterConfig") -> None:
-        from emperor.transformer.sequence_expansion import (
-            ExpansionOwner,
-            SequenceExpansion,
-        )
-
-        neuron = cfg.neuron_config
-        assert neuron is not None
-        declarations = ConfigurationVisit.expansions(neuron.nucleus_config)
-        if not any(getattr(e, "policy", None) is not None for e in declarations):
-            return
-        expansion = declarations[0]
-        if not expansion.policy or any(e != expansion for e in declarations):
-            raise ValueError(
-                "Use one shared expansion policy across all nucleus roles."
-            )
-        SequenceExpansion.VALIDATOR.validate_template(expansion)
-        if expansion.policy.owner is ExpansionOwner.DISABLED:
-            return
-        if (
-            expansion.policy.owner is not ExpansionOwner.NEURON
-            or cfg.sequence_routing_mode is None
-        ):
-            raise ValueError(
-                "Scheduled cluster expansion requires NEURON ownership and whole-sequence routing."
-            )
-        cls.__validate_expansion_input_gradient(neuron)
-        visits = (
-            (cfg.max_steps or 0) + 1
-            if cfg.sequence_routing_mode is NeuronSequenceRoutingOptions.LEARNED
-            else (cfg.x_axis_total_neurons or 1)
-            * (cfg.y_axis_total_neurons or 1)
-            * (cfg.z_axis_total_neurons or 1)
-        )
-        if expansion.policy.first > visits:
-            raise ValueError("No eligible neuron expansion visit.")
-        if (cfg.beam_width or 1) > 1 or cfg.learning_config or cfg.stopping_config:
-            raise ValueError(
-                "Neuron expansion requires a single route per example without local learning or fixed-grid convergence."
-            )
-        if (
-            neuron.sequence_compression_config
-            and neuron.sequence_compression_config.requires_fixed_sequence
-        ):
-            raise ValueError(
-                "Neuron expansion requires variable-length sequence restoration."
-            )
-
-    @staticmethod
-    def __validate_expansion_input_gradient(neuron: "NeuronConfig") -> None:
-        """A residual shortcut cannot replace a trainable path through the nucleus."""
-        from emperor.layers import (
-            HierarchicalReasoningModelRecurrentConfig,
-            RecurrentIterationSchedule,
-            RecurrentLayerConfig,
-            TinyRecursiveModelRecurrentConfig,
-        )
-
-        assert neuron.nucleus_config is not None
-        stage = neuron.nucleus_config.model_config
-        if type(stage) is RecurrentLayerConfig:
-            if stage.reinject_original_hidden_flag:
-                return
-            bounds = RecurrentIterationSchedule.describe(stage)
-            if bounds.untracked(bounds.maximum_iterations):
-                raise ValueError(
-                    "NEURON expansion needs a gradient through the recurrent input. "
-                    "Set no_gradient_transition_count=0 or enable original input reinjection."
-                )
-        elif isinstance(
-            stage,
-            (
-                TinyRecursiveModelRecurrentConfig,
-                HierarchicalReasoningModelRecurrentConfig,
-            ),
-        ):
-            # Only fast/low updates read the fixed input. At the smallest
-            # active depth the gradient suffix must still contain one such update.
-            bounds = RecurrentIterationSchedule.describe(stage)
-            initial = bounds.initial_iterations * bounds.transitions_per_iteration
-            if initial - bounds.untracked(initial) < 2:
-                raise ValueError(
-                    "NEURON expansion needs a gradient through a fast or low update "
-                    "and the completed answer. Set no_gradient_transition_count=0 "
-                    "or track at least two transitions."
-                )
 
     @classmethod
     def validate_stopping(cls, cfg: "NeuronClusterConfig") -> None:
@@ -342,30 +262,6 @@ class NeuronClusterValidator(ValidatorBase, ClusterForwardValidationMixin):
             raise ValueError(
                 "Whole-sequence outer halting requires stick-breaking, soft halting or ACT."
             )
-
-    @classmethod
-    def validate_neuron_template(cls, neuron_config: "NeuronConfig") -> None:
-        from emperor.neuron._config import TerminalConfig
-
-        terminal_config = neuron_config.terminal_config
-        positions = ("x_axis_position", "y_axis_position", "z_axis_position")
-        if isinstance(terminal_config, TerminalConfig) and not all(
-            getattr(terminal_config, field_name) is not None for field_name in positions
-        ):
-            neuron_config = copy.deepcopy(neuron_config)
-            assert neuron_config.terminal_config is not None
-            for field_name in positions:
-                if getattr(neuron_config.terminal_config, field_name) is None:
-                    setattr(neuron_config.terminal_config, field_name, 0)
-        # Cluster-owned growth runs before routing branches enter the Nucleus.
-        # Validate precisely the same fixed-layout template each Neuron builds.
-        if any(
-            e.policy is not None
-            for e in ConfigurationVisit.expansions(neuron_config.nucleus_config)
-        ):
-            neuron_config = copy.deepcopy(neuron_config)
-            ConfigurationVisit.expansions(neuron_config.nucleus_config, claim=True)
-        cls.NEURON_VALIDATOR.validate(neuron_config)
 
     @classmethod
     def validate_initial_grid_dimensions(cls, cfg: "NeuronClusterConfig") -> None:

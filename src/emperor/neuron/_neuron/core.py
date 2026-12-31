@@ -1,17 +1,21 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import Tensor
+from torch.optim import Optimizer
 
 from emperor.compression import Compression, CompressionConfig
 from emperor.layers import LayerConfig, LayerState
 from emperor.neuron._axons import Axons
 from emperor.neuron._config import NeuronConfig
+from emperor.neuron._evolution.boundary import NucleusBoundary, NucleusRegistration
 from emperor.neuron._feedback import NeuronFeedback
 from emperor.neuron._learning import LocalLearningPass
+from emperor.neuron._neuron.imitation import NucleusImitation
 from emperor.neuron._neuron.validation import NeuronValidator
 from emperor.neuron._nucleus import Nucleus
 from emperor.neuron._options import NeuronUpdateOptions
@@ -21,6 +25,7 @@ from emperor.neuron._update import VisitOptimizer, VisitOptimizerConfig
 from emperor.nn import Module
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import Protocol
 
     from emperor.halting import AdaptiveComputationTime, HaltingConfig
@@ -57,10 +62,24 @@ if TYPE_CHECKING:
 
 class Neuron(Module):
     supervision_site = "NEURON"
+    nucleus_region_index: int | None = None
+    student_requires_preparation = False
+    detach_output = False
+    introduction_length = 0
+    advance_experts: Callable[[float], None] | None = None
     COORDINATE_EMBEDDING_FREQUENCY_BASE = 10000.0
     VALIDATOR = NeuronValidator
 
     batch_counter: Tensor
+    processed_batches: Tensor
+    evolution_stage: Tensor
+    imitation_steps: Tensor
+    active_identity: Tensor
+    retired_processor_roles: dict[int, str] | None = None
+    introduced_experts: Tensor
+    introduction_progress: Tensor
+    student_experts: Tensor
+    updates_resumed: Tensor
     atrophy_counter: Tensor
     coordinate_embedding: Tensor | None
     warmup_remaining_steps: Tensor
@@ -78,6 +97,8 @@ class Neuron(Module):
         self.VALIDATOR.validate(self.cfg)
         self.coordinate_embedding_flag: bool = bool(self.cfg.coordinate_embedding_flag)
         self.__initialize_components()
+        self.student: Nucleus | None = None
+        self.boundary = NucleusBoundary()
         self.route_halting_model: AdaptiveComputationTime | None = None
         self.feedback: NeuronFeedback | None = None
         self.readiness: LinearAbstract | LayerStack | None = None
@@ -87,8 +108,114 @@ class Neuron(Module):
 
     def __setstate__(self, state: dict[str, object]) -> None:
         cast("_ModuleState", super()).__setstate__(state)
+        if not hasattr(self, "boundary"):
+            self.boundary = NucleusBoundary()
+        if not hasattr(self, "student"):
+            self.student = None
         if getattr(self, "updates", None) is not None:
             VisitOptimizer.install_hooks(self)
+
+    def attach_student(self, config: NucleusConfig) -> Nucleus:
+        """Register an independent processor without changing normal visits.
+
+        Build a dedicated optimizer over the returned nucleus's parameters.
+        For strict state_dict restores, attach the same architecture first.
+        """
+        self.VALIDATOR.validate_manual_attachment(self)
+        student = self.build_student(config)
+        NucleusRegistration.attach(self, student)
+        return student
+
+    def build_student(self, config: NucleusConfig) -> Nucleus:
+        """Build without registering so a checkpoint load can stage its changes."""
+        self.VALIDATOR.validate_student_config(self, config)
+        student = cast(Nucleus, deepcopy(config).build())
+        self.VALIDATOR.validate_student(self, student)
+        self.__prepare_heads(self.nucleus, student)
+        return student
+
+    def build_processor(self, config: NucleusConfig) -> Nucleus:
+        """Place an unregistered replacement on this neuron's device."""
+        active = cast(Nucleus, deepcopy(config).build())
+        self.__prepare_heads(self.nucleus, active)
+        return active
+
+    def imitation_loss(self, input: Tensor | SequenceState) -> Tensor:
+        """Mean squared error against the active processor before axons and routing.
+
+        For sequences, the target includes any compression and restoration.
+        Compare corresponding unpadded tokens. Only the student receives
+        gradients. Its schedule advances in train mode and freezes in eval.
+        Set dynamic clusters in the active processor to eval before imitation.
+        """
+        return NucleusImitation(self).loss(input)
+
+    def evaluate_student(self, input: Tensor | SequenceState) -> Tensor:
+        """Measure held-out error with both processors in isolated evaluation mode."""
+        return NucleusImitation(self).evaluate(input)
+
+    def train_student(
+        self, input: Tensor | SequenceState, optimizer: Optimizer
+    ) -> Tensor:
+        """One explicit, isolated imitation update. Return a detached pre-step MSE."""
+        return NucleusImitation(self).train(input, optimizer)
+
+    def probe_nucleus(
+        self, probe: Tensor | SequenceState, candidate: Nucleus
+    ) -> tuple[Tensor | SequenceState, Tensor | SequenceState]:
+        return NucleusImitation(self).compare(probe, candidate, isolate_teacher=False)
+
+    def replace_nucleus(
+        self,
+        replacement: Nucleus,
+        *,
+        probe: Tensor | SequenceState,
+        optimizers: tuple[Optimizer, ...] = (),
+        schedulers: tuple[object, ...] = (),
+    ) -> Nucleus:
+        """Install a trained standalone processor, retiring any outer compression."""
+        from emperor.neuron._evolution.promotion import NucleusPromotion
+
+        self.VALIDATOR.validate_change_boundary(self)
+        with self.boundary.processing():
+            return NucleusPromotion.replace(
+                self,
+                replacement,
+                probe=probe,
+                optimizers=optimizers,
+                schedulers=schedulers,
+            )
+
+    def promote_student(
+        self,
+        *,
+        probe: Tensor | SequenceState,
+        optimizers: tuple[Optimizer, ...] = (),
+        schedulers: tuple[object, ...] = (),
+        student_optimizer: Optimizer | None = None,
+    ) -> Nucleus:
+        """Explicitly transfer ownership of a trained student at a batch boundary."""
+        from emperor.neuron._evolution.promotion import NucleusPromotion
+
+        self.VALIDATOR.validate_change_boundary(self)
+        self.VALIDATOR.validate_student_attached(self.student)
+        assert self.student is not None
+        with self.boundary.processing():
+            return NucleusPromotion.replace(
+                self,
+                self.student,
+                probe=probe,
+                optimizers=optimizers,
+                schedulers=schedulers,
+                student_optimizer=student_optimizer,
+                promoting=True,
+            )
+
+    def discard_student(self, *, student_optimizer: Optimizer | None = None) -> None:
+        from emperor.neuron._evolution.promotion import NucleusPromotion
+
+        self.VALIDATOR.validate_change_boundary(self)
+        NucleusPromotion.discard(self, student_optimizer=student_optimizer)
 
     def initialize_route_halting(self, config: HaltingConfig, width: int) -> None:
         model = self._build_from_config(config, input_dim=width)
@@ -256,6 +383,19 @@ class Neuron(Module):
     def forward(
         self, input: Tensor | SequenceState
     ) -> tuple[Tensor, Tensor, Tensor, Tensor] | SequenceState:
+        if self.boundary.active:
+            return self.__visit(input)
+        with self.boundary.processing():
+            result = self.__visit(input)
+            if isinstance(result, tuple):
+                self.boundary.track(result[0], result[3], result[1])
+            else:
+                self.boundary.track(result.hidden, result.loss)
+            return result
+
+    def __visit(
+        self, input: Tensor | SequenceState
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor] | SequenceState:
         if not isinstance(input, Tensor):
             return self.process_sequence(input)
 
@@ -268,6 +408,15 @@ class Neuron(Module):
         return signal.hidden, probabilities, selected_neurons, auxiliary_loss
 
     def process_signal(self, input: Tensor) -> Tensor:
+        self.VALIDATOR.validate_forward_input(input)
+        if self.boundary.active:
+            return self.__signal(input)
+        with self.boundary.processing():
+            output = self.__signal(input)
+            self.boundary.track(output)
+            return output
+
+    def __signal(self, input: Tensor) -> Tensor:
         embedded_input = self.__signal_input(input)
         record_loss = LayerState.loss_recorder(self)
         if record_loss is None:
@@ -280,10 +429,17 @@ class Neuron(Module):
         return self.axons(state.hidden)
 
     def process_signal_state(self, input: Tensor) -> LayerState:
-        return LayerState.run_tensor_module(self, input, forward=self.process_signal)
+        state = LayerState.run_tensor_module(self, input, forward=self.process_signal)
+        if not self.boundary.active and state.loss is not None:
+            # A direct process_signal call already tracked the hidden path.
+            self.boundary.track(state.loss)
+        if self.nucleus_region_index is not None:
+            self.VALIDATOR.validate_regional_signal(input, state.hidden)
+            if self.detach_output:
+                state = replace(state, hidden=state.hidden.detach())
+        return state
 
     def __signal_input(self, input: Tensor) -> Tensor:
-        self.VALIDATOR.validate_forward_input(input)
         self.VALIDATOR.validate_feature_dimension(self, input)
         self.VALIDATOR.validate_tensor_compression(self)
         if self.training:
@@ -291,6 +447,14 @@ class Neuron(Module):
         return self.__inject_coordinate_embedding(input)
 
     def process_sequence(self, state: SequenceState) -> SequenceState:
+        if self.boundary.active:
+            return self.__sequence(state)
+        with self.boundary.processing():
+            result = self.__sequence(state)
+            self.boundary.track(result.hidden, result.loss)
+            return result
+
+    def __sequence(self, state: SequenceState) -> SequenceState:
         self.VALIDATOR.validate_sequence_state("Neuron input", state)
         self.VALIDATOR.validate_sequence_input(self, state.hidden)
         from emperor.supervision import SupervisionContext
@@ -309,7 +473,9 @@ class Neuron(Module):
             residual_state=None,
             halting_state=None,
         )
-        result = self.__process_sequence_nucleus(local)
+        result = self.process_sequence_nucleus(local)
+        if self.nucleus_region_index is not None:
+            self.VALIDATOR.validate_regional_sequence(state, result)
         loss = result.loss
         if self.feedback is not None:
             loss = LocalLearningPass.capture(self, result.hidden, loss)
@@ -318,16 +484,28 @@ class Neuron(Module):
         )
         return replace(
             result,
-            hidden=hidden,
+            hidden=hidden.detach() if self.detach_output else hidden,
             loss=LayerState.sum_losses(state.loss, loss),
             residual_state=None,
             halting_state=None,
         )
 
-    def __process_sequence_nucleus(self, state: SequenceState) -> SequenceState:
+    def process_sequence_nucleus(self, state: SequenceState) -> SequenceState:
+        if self.boundary.active:
+            return self.__sequence_nucleus(state)
+        with self.boundary.processing():
+            result = self.__sequence_nucleus(state)
+            self.boundary.track(result.hidden, result.loss)
+            return result
+
+    def __sequence_nucleus(self, state: SequenceState) -> SequenceState:
         if self.sequence_compressor is None:
             return self.nucleus(state)
         return self.sequence_compressor(self.nucleus, state)
+
+    def imitation_input(self, input: Tensor) -> Tensor:
+        """Embed once without connecting the comparison to the incoming graph."""
+        return self.__inject_coordinate_embedding(input.detach()).detach()
 
     def __inject_coordinate_embedding(self, input: Tensor) -> Tensor:
         if self.coordinate_embedding is None:

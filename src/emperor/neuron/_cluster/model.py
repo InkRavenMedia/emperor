@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Generator, ItemsView, ValuesView
-from contextlib import contextmanager
+from collections.abc import Generator, ItemsView, Mapping, ValuesView
+from contextlib import AbstractContextManager, contextmanager, nullcontext
+from dataclasses import replace
+from functools import cached_property
 from itertools import product
 from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
 from torch import Tensor
 from torch.nn import ModuleDict
+from torch.optim import Optimizer
 
 from emperor._validation import ConfigurationVisit, DistributedForward
 from emperor.compression import Compression
@@ -21,8 +24,11 @@ from emperor.neuron._cluster.routing.sequences import SequenceRouting
 from emperor.neuron._cluster.routing.state import NeuronClusterForwardContext
 from emperor.neuron._cluster.runtime_policy import NeuronRuntimePolicy
 from emperor.neuron._cluster.topology import ClusterTopologyDelegate
+from emperor.neuron._cluster.usage import NeuronUsage
 from emperor.neuron._cluster.validation import NeuronClusterValidator
 from emperor.neuron._config import NeuronClusterConfig, TerminalConfig
+from emperor.neuron._evolution.boundary import NucleusBoundary
+from emperor.neuron._evolution.policy import EvolutionPolicy
 from emperor.neuron._learning.batch import LocalLearningBatch
 from emperor.neuron._neuron.core import Neuron
 from emperor.neuron._options import (
@@ -37,7 +43,10 @@ from emperor.sampler import RoutingBatch, SamplerModel
 if TYPE_CHECKING:
     from emperor.halting import HaltingBase, HaltingStateBase
     from emperor.neuron._cluster.counters import GrowthCounterBaseline
+    from emperor.neuron._config import NeuronRegionConfig, NucleusConfig
     from emperor.neuron._learning.batch import VisitBatchToken
+    from emperor.neuron._neuron.core import SequenceState
+    from emperor.neuron._nucleus import Nucleus
     from emperor.transformer import (
         TransformerDecoderLayerState,
         TransformerEncoderLayerState,
@@ -63,6 +72,11 @@ class NeuronCluster(Module):
     supervision_cluster = True
     VALIDATOR = NeuronClusterValidator
     __last_visit_batch: VisitBatchToken | None = None
+    nucleus_regions: tuple[NeuronRegionConfig, ...] = ()
+    tracks_usage = False
+    freezes_neurons = False
+    evolves_neurons = False
+    __in_forward = False
 
     entry_coordinates: Tensor
     escape_counts: Tensor | None
@@ -80,7 +94,16 @@ class NeuronCluster(Module):
         self.VALIDATOR.validate(self)
 
         assert self.cfg.neuron_config is not None and self.cfg.max_steps is not None
+        self.replacement_configs: dict[bytes, NucleusConfig] = {}
         self.neuron_config = copy.deepcopy(self.cfg.neuron_config)
+        self.nucleus_regions = copy.deepcopy(tuple(self.cfg.nucleus_regions or ()))
+        self.tracks_usage = any(r.tracks_usage for r in self.nucleus_regions)
+        self.freezes_neurons = any(
+            r.freeze_after_batches is not None for r in self.nucleus_regions
+        )
+        self.evolves_neurons = any(
+            region.evolution_stages for region in self.nucleus_regions
+        )
         self.learning_config = copy.deepcopy(self.cfg.learning_config)
         self.sequence_routing_mode = self.cfg.sequence_routing_mode
         self.sequence_preserve_positions = bool(self.cfg.sequence_preserve_positions)
@@ -125,6 +148,10 @@ class NeuronCluster(Module):
             return None
         declaration = declarations[0]
         ConfigurationVisit.expansions(self.neuron_config.nucleus_config, claim=True)
+        for region in self.nucleus_regions:
+            ConfigurationVisit.expansions(region.nucleus_config, claim=True)
+            for stage in EvolutionPolicy.stages(region):
+                ConfigurationVisit.expansions(stage.nucleus_config, claim=True)
         if declaration.policy is None or not declaration.policy.enabled:
             return None
         self.sequence_preserve_positions = True
@@ -180,6 +207,11 @@ class NeuronCluster(Module):
         return ((maximum_value - initial_value) // 2) + 1
 
     def __initialize_buffers(self) -> None:
+        if self.nucleus_regions:
+            self.register_buffer(
+                "region_identity",
+                torch.tensor(list(self.cfg.region_identity()), dtype=torch.uint8),
+            )
         identity = self.__configured_learning_identity()
         if identity is not None:
             self.register_buffer("learning_identity", identity)
@@ -283,7 +315,15 @@ class NeuronCluster(Module):
         z: int,
         runtime_template: Module | None = None,
     ) -> Neuron:
-        neuron_config = copy.deepcopy(self.neuron_config)
+        template = self.neuron_config
+        # The fallback is the final implicit region, after all explicit boxes.
+        region_index = len(self.nucleus_regions)
+        for index, region in enumerate(self.nucleus_regions):
+            if region.contains((x, y, z)):
+                template = replace(template, nucleus_config=region.nucleus_config)
+                region_index = index
+                break
+        neuron_config = copy.deepcopy(template)
         terminal_config = neuron_config.terminal_config
         assert terminal_config is not None
         terminal_overrides = TerminalConfig(
@@ -296,9 +336,15 @@ class NeuronCluster(Module):
             terminal_overrides,
         )
         initialized_neuron = cast(Neuron, neuron_config.build())
+        initialized_neuron.boundary = self.boundary
+        if self.nucleus_regions:
+            initialized_neuron.nucleus_region_index = region_index
+            region = self.usage_region(initialized_neuron)
+            if region is not None:
+                EvolutionPolicy.initialize(initialized_neuron, region)
         if self.sequence_expansion is not None:
             Compression.bind_expanding_sequence(initialized_neuron)
-        self.__reserve_beam_capacity(initialized_neuron)
+        self.reserve_processor_capacity(initialized_neuron.nucleus)
         if self.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON:
             assert self.halting_config is not None
             initialized_neuron.initialize_route_halting(
@@ -324,13 +370,94 @@ class NeuronCluster(Module):
         self.__move_to_current_context(initialized_neuron)
         return initialized_neuron
 
-    def __reserve_beam_capacity(self, neuron: Neuron) -> None:
+    def usage_region(self, neuron: Neuron) -> NeuronRegionConfig | None:
+        index = neuron.nucleus_region_index
+        if index is None or index == len(self.nucleus_regions):
+            return None
+        region = self.nucleus_regions[index]
+        return region if region.tracks_usage else None
+
+    def resume_updates(self, x: int, y: int, z: int) -> None:
+        """Permanently release this site's freeze schedule without resetting usage."""
+        neuron = self.cluster[self.__topology.neuron_name(x, y, z)]
+        if hasattr(neuron, "updates_resumed"):
+            self.VALIDATOR.validate_usage_boundary(self.__in_forward)
+            neuron.updates_resumed.fill_(True)
+
+    def prepare_student(self, x: int, y: int, z: int) -> Nucleus | None:
+        """Between batches, attach the configured student once if this site is ready.
+
+        Returns only the newly prepared nucleus. Use its own optimizer and
+        explicit Neuron.imitation_loss calls. Normal routing never selects it.
+        """
+        site = self.cluster[self.__topology.neuron_name(x, y, z)]
+        return EvolutionPolicy(self, site).prepare()
+
+    def register_replacement(self, config: NucleusConfig) -> None:
+        """Trust an externally built processor template for strict reconstruction."""
+        self.VALIDATOR.validate_replacement_template(self.cfg, config)
+        self.replacement_configs[self.cfg.architecture_identity(config)] = (
+            copy.deepcopy(config)
+        )
+
+    def replace_nucleus(
+        self,
+        x: int,
+        y: int,
+        z: int,
+        replacement: Nucleus,
+        *,
+        probe: Tensor | SequenceState,
+        optimizers: tuple[Optimizer, ...] = (),
+        schedulers: tuple[object, ...] = (),
+    ) -> Nucleus:
+        site = self.cluster[self.__topology.neuron_name(x, y, z)]
+        return EvolutionPolicy(self, site).replace(
+            replacement, probe=probe, optimizers=optimizers, schedulers=schedulers
+        )
+
+    def promote_student(
+        self,
+        x: int,
+        y: int,
+        z: int,
+        *,
+        probe: Tensor | SequenceState,
+        optimizers: tuple[Optimizer, ...] = (),
+        schedulers: tuple[object, ...] = (),
+        student_optimizer: Optimizer | None = None,
+    ) -> Nucleus:
+        site = self.cluster[self.__topology.neuron_name(x, y, z)]
+        site.VALIDATOR.validate_student_attached(site.student)
+        assert site.student is not None
+        return EvolutionPolicy(self, site).replace(
+            site.student,
+            probe=probe,
+            optimizers=optimizers,
+            schedulers=schedulers,
+            promoting=True,
+            student_optimizer=student_optimizer,
+        )
+
+    def discard_student(
+        self, x: int, y: int, z: int, *, student_optimizer: Optimizer | None = None
+    ) -> None:
+        site = self.cluster[self.__topology.neuron_name(x, y, z)]
+        EvolutionPolicy(self, site).discard(student_optimizer)
+
+    @property
+    def processor_batch_multiplier(self) -> int:
         multiplier = self.__inherited_batch_multiplier
         if self.sequence_routing_mode is NeuronSequenceRoutingOptions.LEARNED:
             multiplier *= self.beam_width
+        return multiplier
+
+    def reserve_processor_capacity(self, processor: Nucleus) -> None:
+        """Reserve room once per new processor for packed beam visits."""
+        multiplier = self.processor_batch_multiplier
         if multiplier == 1:
             return
-        for child in neuron.nucleus.modules():
+        for child in processor.modules():
             if isinstance(child, NeuronCluster):
                 child.__inherited_batch_multiplier *= multiplier
             expand = getattr(type(child), "expand_attention_batch_capacity", None)
@@ -383,13 +510,31 @@ class NeuronCluster(Module):
         self.__checkpointing = ClusterCheckpointDelegate(self, self.__topology)
         self.__checkpointing.install_hooks()
 
+    def preview_checkpoint_topology(
+        self, state: Mapping[str, Tensor], prefix: str = ""
+    ) -> AbstractContextManager[None]:
+        """Temporarily register checkpoint processors for read-only identity checks."""
+        return self.__checkpointing.preview_topology(state, prefix)
+
+    @cached_property
+    def boundary(self) -> NucleusBoundary:
+        """All sites and the outer routing pass share one lifetime guard."""
+        boundary = NucleusBoundary(clustered=True)
+        boundary.bind(self)
+        return boundary
+
     def __setstate__(self, state: dict[str, object]) -> None:
         self.VALIDATOR.validate_serialized_state(state)
         cast("_ModuleState", super()).__setstate__(state)
+        self.boundary.bind(self)
+        if "boundary" not in state:
+            self.replacement_configs = {}
+            for site in self.cluster.values():
+                site.boundary = self.boundary
         if "_NeuronCluster__inherited_batch_multiplier" not in state:
             self.__inherited_batch_multiplier = 1
             for neuron in self.cluster.values():
-                self.__reserve_beam_capacity(neuron)
+                self.reserve_processor_capacity(neuron.nucleus)
         if "learning_config" not in state:
             saved: Tensor | None = getattr(self, "learning_identity", None)
             configured = self.__configured_learning_identity()
@@ -407,7 +552,19 @@ class NeuronCluster(Module):
                 self.VALIDATOR.validate_distributed_route(self)
             self.__prepare_inference(input)
             with self.__training_scope() as training, RoutingBatch.collect(training):
-                yield training
+                if (self.tracks_usage or self.boundary.replaced) and training:
+                    self.VALIDATOR.validate_usage_tracking(
+                        self.freezes_neurons
+                        or self.evolves_neurons
+                        or self.boundary.replaced
+                    )
+                previous = self.__in_forward
+                self.__in_forward = True
+                try:
+                    with self.boundary.processing():
+                        yield training
+                finally:
+                    self.__in_forward = previous
 
     def forward(
         self,
@@ -426,26 +583,39 @@ class NeuronCluster(Module):
         self.VALIDATOR.validate_input(self, input, return_trace)
         with self.__forward_scope(input) as training:
             context = self.__forward_context()
+            usage = (
+                NeuronUsage.route(self, context)
+                if self.tracks_usage
+                and training
+                and not RoutingBatch.in_backward()
+                and not torch.is_inference_mode_enabled()
+                and (input if isinstance(input, Tensor) else input.hidden).numel()
+                else nullcontext()
+            )
             baseline = (
                 self.__plasticity.counters.capture_growth_counter_baseline()
                 if training
                 else None
             )
             if isinstance(input, Tensor):
-                output, loss, tensor_trace = self.__route_tensor(
-                    input, return_trace, context
-                )
+                with usage:
+                    output, loss, tensor_trace = self.__route_tensor(
+                        input, return_trace, context
+                    )
                 if training and (self.learning_config is None or input.numel()):
                     self.__finish_training_forward(baseline, context)
+                self.boundary.track(output, loss)
                 if return_trace:
                     assert tensor_trace is not None
                     return output, loss, tensor_trace
                 return output, loss
 
             routing = SequenceRouting(self, self.__routing, self.__topology)
-            result, steps = routing.run(input, return_trace, context)
+            with usage:
+                result, steps = routing.run(input, return_trace, context)
             if training and (self.learning_config is None or input.hidden.size(0)):
                 self.__finish_training_forward(baseline, context)
+            self.boundary.track(result.hidden, result.loss)
             if return_trace:
                 return result, routing.trace(input.hidden.shape, steps)
             return result

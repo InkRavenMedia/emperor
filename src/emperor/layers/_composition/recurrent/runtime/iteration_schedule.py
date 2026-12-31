@@ -209,7 +209,8 @@ class RecurrentIterationSchedule(nn.Module):
             torch.zeros((), dtype=torch.long),
             persistent=True,
         )
-        self.register_load_state_dict_pre_hook(self.__prepare_checkpoint)
+        preparation = self.register_load_state_dict_pre_hook(self.__prepare_checkpoint)
+        self.checkpoint_preparation_id = preparation.id
         self.schedule = ForwardSchedule(self)
 
     def __compute_saturation_progress(self) -> int:
@@ -425,6 +426,12 @@ class RecurrentIterationSchedule(nn.Module):
         _unexpected_keys: list[str],
         _error_messages: list[str],
     ) -> None:
+        self.prepare_checkpoint_state(cast(dict[str, object], state_dict), prefix)
+
+    def prepare_checkpoint_state(
+        self, state_dict: dict[str, object], prefix: str
+    ) -> None:
+        """Check schedule progress before installation and clamp it for loading."""
         checkpoint_key = f"{prefix}forward_call_progress"
         incoming_progress = state_dict.get(checkpoint_key)
         if incoming_progress is None:
@@ -432,6 +439,7 @@ class RecurrentIterationSchedule(nn.Module):
         self.VALIDATOR.validate_checkpoint_progress_tensor(
             incoming_progress, checkpoint_key
         )
+        incoming_progress = cast(Tensor, incoming_progress)
         progress = int(incoming_progress.item())
         self.VALIDATOR.validate_checkpoint_progress(
             progress, checkpoint_key=checkpoint_key

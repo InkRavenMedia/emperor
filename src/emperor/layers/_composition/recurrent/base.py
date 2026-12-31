@@ -60,9 +60,15 @@ class _RecurrentCheckpointIdentity:
                         and getattr(value, field.name) is None
                         and type(value).__name__ == "SequenceExpansionConfig"
                     )
-                    # Preserve the pre-supervision identity of existing checkpoints.
+                    # Preserve existing identities when optional features are absent.
                     and (
-                        field.name != "supervision_configs"
+                        field.name
+                        not in (
+                            "supervision_configs",
+                            "nucleus_regions",
+                            "evolution_stages",
+                            "train_attention_source_memory",
+                        )
                         or getattr(value, field.name)
                     )
                 ),
@@ -146,7 +152,15 @@ class RecurrentCompositionAbstract(LayerModuleBase, ABC):
         prefix: str,
         *_args: object,
     ) -> None:
+        self.prepare_checkpoint_state(state_dict, prefix)
+
+    def prepare_checkpoint_state(
+        self, state_dict: dict[str, object], prefix: str
+    ) -> None:
+        """Resolve legacy step paths on a local load or preflight dictionary."""
         for key in tuple(state_dict):
+            if not key.startswith(prefix):
+                continue
             local_key = key.removeprefix(prefix)
             owner_name = local_key.partition(".")[0]
             if owner_name not in self._STEP_OWNED_NAMES:

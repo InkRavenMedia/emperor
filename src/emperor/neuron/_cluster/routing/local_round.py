@@ -163,6 +163,8 @@ class LocalRound:
         )
         for name, rows, slots in groups.indices(coordinates.device):
             neuron = visits.owner.cluster[name]
+            if visits.context.usage is not None:
+                visits.context.usage.begin(neuron)
             incoming = tokens.rows(rows)
             edge = incoming.hidden * probabilities[rows, slots, None, None]
             with learning.visit(neuron, rows, edge, ~incoming.padding) as local_input:

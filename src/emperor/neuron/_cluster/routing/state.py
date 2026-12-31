@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from emperor.neuron._cluster.model import NeuronCluster
     from emperor.neuron._cluster.routing.balance import NeuronRoutingBalance
     from emperor.neuron._cluster.topology import ClusterTopologyDelegate
+    from emperor.neuron._cluster.usage import NeuronUsage
     from emperor.neuron._terminal.core import RouteObserver
 
 
@@ -106,6 +107,7 @@ class NeuronClusterForwardContext:
     processing_loss: Tensor | None = None
     routing_balance: NeuronRoutingBalance | None = None
     stopping: StoppingSession | None = None
+    usage: NeuronUsage | None = None
 
     @property
     def observe_routes(self) -> RouteObserver | None:

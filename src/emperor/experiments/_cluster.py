@@ -37,8 +37,6 @@ class ClusterExperiment(ExperimentModule):
         self.local_feedback_metrics: dict[str, Tensor] = {}
 
     def _outer_parameters(self) -> Iterator[Parameter]:
-        if not self._per_visit:
-            return self.parameters()
         from emperor.neuron import LocalLearningBatch
 
         return LocalLearningBatch.outer_parameters(self)

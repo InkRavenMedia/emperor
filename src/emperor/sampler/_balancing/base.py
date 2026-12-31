@@ -38,12 +38,15 @@ class RoutingBatch:
         self.training = training
         self.observations: dict[RoutingPolicy, list[Tensor]] = {}
 
+    @staticmethod
+    def in_backward() -> bool:
+        """Includes checkpoint replay, even outside a routing collection scope."""
+        return torch._C._current_graph_task_id() != -1  # pyright: ignore[reportPrivateUsage]
+
     @classmethod
     @contextmanager
     def collect(cls, training: bool = True) -> Generator[None, None, None]:
-        if (
-            cls._active.get() is not None and training
-        ) or torch._C._current_graph_task_id() != -1:
+        if (cls._active.get() is not None and training) or cls.in_backward():
             yield
             return
         batch = cls(training)
@@ -58,7 +61,7 @@ class RoutingBatch:
 
     @classmethod
     def recomputing(cls) -> bool:
-        if torch._C._current_graph_task_id() == -1:
+        if not cls.in_backward():
             return False
         cls.VALIDATOR.validate_active_batch(cls._active.get())
         return True
