@@ -456,3 +456,66 @@ def test_invalid_learning_settings_use_run_error_contract(invalid):
     )
     with pytest.raises(InvalidRunRequest):
         plan_runs(VIT, request)
+
+
+@pytest.mark.parametrize(
+    "name,flag",
+    [
+        ("bert/linear", "attn_enabled_flag"),
+        ("vit/linear", "attn_enabled_flag"),
+    ],
+)
+def test_only_the_encoder_self_switch_is_regional(name, flag):
+    from emperor.transformer import DisabledSelfAttentionConfig
+
+    package = model_package(name)
+    doc = {
+        "models": {"off": {flag: False}, "on": {"extends": "off", flag: True}},
+        "core": "off",
+        "default": "on",
+    }
+    values = package.runtime_defaults_spec.parse_overrides(
+        dict(cluster_flag=True, cluster_regions=doc)
+    )
+    cfg = package.build_configuration(config_overrides=values).experiment_config
+    grid = cfg.encoder_config
+    layer = selected(grid, (1, 1, 1)).layer_config.layer_model_config
+    assert isinstance(layer.attention_config, DisabledSelfAttentionConfig)
+
+
+def test_regional_self_switch_keeps_source_memory_and_adaptive_router_guards():
+    doc = {"models": {"off": {"attn_enabled_flag": False}}, "core": "off"}
+    with pytest.raises(ValueError, match="attention projection"):
+        configured(
+            doc,
+            cluster_adaptive_router_flag=True,
+            weight_mixture_num_experts=4,
+            weight_option_flag=True,
+            weight_option="MatrixWeightsMixtureConfig",
+            attention_option="SelfAttentionConfig",
+        )
+    learning = {"freeze_after_batches": 2, "train_attention_source_memory": True}
+    with pytest.raises(ValueError, match="train_attention_source_memory"):
+        configured(doc | {"core": {"model": "off", "learning": learning}})
+    with pytest.raises(ValueError, match="source_memory_flag"):
+        configured(doc, attn_source_memory_flag=True, attn_source_memory_chunk_size=2)
+
+
+def test_legacy_enabled_region_identities_are_unchanged():
+    # Fingerprints recorded from the same fixtures before the self switch was added.
+    assert (
+        configured().region_identity().hex()
+        == "bc8a3d4129a4e2e2d706b1c6faea7b17850e6bd5b9808d2bd579b389133328a8"
+    )
+    assert (
+        configured(recurrent_flag=True, recurrent_max_steps=2).region_identity().hex()
+        == "3cd0f9e516dd141572d220fb842d43e4f7c42e7a1c2871465b01eeace949225a"
+    )
+    assert (
+        configured(attn_enabled_flag=True).region_identity()
+        == configured().region_identity()
+    )
+    assert (
+        configured(attn_enabled_flag=False).region_identity()
+        != configured().region_identity()
+    )

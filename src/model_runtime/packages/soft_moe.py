@@ -360,12 +360,19 @@ def _bind_attention_router(
         and key != "attention_soft_moe_config"
         and value is not None
     ]
-    if selection is not SoftMixtureAttentionConfig:
+    enabled = values.get(
+        "attn_enabled_flag",
+        getattr(options, "enabled_flag", config_module.ATTN_ENABLED_FLAG),
+    )
+    if not enabled or selection is not SoftMixtureAttentionConfig:
         if overrides or template is not None:
             controls = ", ".join(overrides) or "attention_soft_moe_config"
-            raise ValueError(
-                f"{controls} requires attention_option=SoftMixtureAttentionConfig."
+            required = (
+                "attn_enabled_flag=True"
+                if not enabled
+                else "attention_option=SoftMixtureAttentionConfig"
             )
+            raise ValueError(f"{controls} requires {required}.")
         return
     if template is None:
         resolved["attention_soft_moe_config"] = _build_config(

@@ -596,5 +596,28 @@ class AttentionMonitorLifecycleTests(unittest.TestCase):
         )
 
 
+def test_self_opt_out_monitors_see_only_ffn_samplers():
+    from emperor.sampler import SamplerMonitorCallback
+    from models.catalog import model_package
+    from tests.model_packages.test_attention_source_memory import configuration
+
+    package = "vit/expert_linear"
+    config = configuration(
+        package, attn_enabled_flag=False, attn_source_memory_flag=False
+    )
+    model = model_package(package).build_model(config).eval()
+    attention = AttentionMonitorCallback()
+    sampler = SamplerMonitorCallback()
+    attention.on_fit_start(None, model)
+    sampler.on_fit_start(None, model)
+    try:
+        assert not attention._entropy_history
+        assert sampler._sampler_modules
+        assert all("feed_forward" in path for path, _ in sampler._sampler_modules)
+    finally:
+        sampler.on_fit_end(None, model)
+        attention.on_fit_end(None, model)
+
+
 if __name__ == "__main__":
     unittest.main()

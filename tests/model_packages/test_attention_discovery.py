@@ -21,7 +21,9 @@ def test_inspection_offers_typed_options_only_for_supported_paths(name):
         field.key: field for field in configuration_schema(model_package(name)).fields
     }
     choices = A.AttentionVariants
+    switches = {"ATTN_ENABLED_FLAG"}
     if name.startswith("transformer/"):
+        switches = set()
         paths = {
             "ENCODER_ATTN": get_args(choices.Bidirectional),
             "DECODER_SELF_ATTN": get_args(choices.Causal),
@@ -30,6 +32,7 @@ def test_inspection_offers_typed_options_only_for_supported_paths(name):
         paths["ATTN"] = set.intersection(*(set(types) for types in paths.values()))
         assert "DECODER_CROSS_ATTN_WINDOW_RADIUS" not in fields
     elif name in MIXERS:
+        switches = set()
         paths = {"TOKEN_MIXER": get_args(choices.Bidirectional)}
     else:
         types = {
@@ -38,6 +41,14 @@ def test_inspection_offers_typed_options_only_for_supported_paths(name):
             "bert": choices.SelfProcessing,
         }
         paths = {"ATTN": get_args(types[name.split("/")[0]])}
+    assert {
+        key
+        for key in fields
+        if key.endswith(("ATTN_ENABLED_FLAG", "TOKEN_MIXER_ENABLED_FLAG"))
+    } == switches
+    for key in switches:
+        assert fields[key].default is True
+        assert "feedforward" in fields[key].description
     for path, options in paths.items():
         key = f"{path}_OPTION"
         if path == "ATTN" and not name.startswith("transformer/"):

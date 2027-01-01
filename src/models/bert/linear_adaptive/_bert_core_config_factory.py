@@ -17,6 +17,7 @@ from emperor.transformer import (
 )
 from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion, _transformer_stack
+from models._attention_options import disabled_self_attention
 from models.bert.linear_adaptive._control_factory_dependencies import (
     BertControlFactoryDependencies,
 )
@@ -187,7 +188,14 @@ class BertCoreConfigFactory:
     def _build_encoder_layer_config(self) -> TransformerEncoderLayerConfig:
         options = self.encoder_options
         residual_config = AdditiveResidualConfig()
-        attention_config = self._build_attention_config()
+        attention_config = (
+            disabled_self_attention(
+                self.attention_options,
+                causal=options.causal_attention_mask_flag,
+                projection_controls=self,
+            )
+            or self._build_attention_config()
+        )
         feed_forward_config = self._build_feed_forward_config()
         return TransformerEncoderLayerConfig(
             embedding_dim=self.hidden_dim,

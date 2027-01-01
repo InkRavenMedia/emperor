@@ -62,7 +62,10 @@ def validate_expert_gate_targets(
         router = f"router_{prefix}gate_composition_option"
         if (
             values.get(router) is not None
-            and setting("attention_option") is not SparseTopKAttentionConfig
+            and (
+                setting("attn_enabled_flag") is False
+                or setting("attention_option") is not SparseTopKAttentionConfig
+            )
             and (
                 setting("expert_option") is SoftMixtureOfExpertsConfig
                 or setting("soft_moe_config") is not None

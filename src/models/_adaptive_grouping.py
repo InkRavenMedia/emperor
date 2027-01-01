@@ -4,6 +4,7 @@ from types import ModuleType
 from typing import Any
 
 from models import _learned_grouping
+from models._attention_options import reject_disabled_attention_grouping
 
 _WEIGHT_ROLES = (
     ("hidden_adaptive_weight_options", "grouping_config", ""),
@@ -38,6 +39,8 @@ def apply_grouping_options(
     include_declared_scopes: bool = False,
 ) -> dict[str, Any]:
     resolved = dict(options)
+    if getattr(options.get("attention_options"), "enabled_flag", True) is False:
+        reject_disabled_attention_grouping(values, "attn_")
     for weight_key, grouping_key, prefix in _WEIGHT_ROLES:
         if weight_key in resolved or (
             include_declared_scopes

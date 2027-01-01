@@ -29,6 +29,7 @@ from emperor.layers import (
 from emperor.linears import LinearLayerConfig
 from emperor.nn import ForwardSchedule
 from emperor.transformer import (
+    DisabledSelfAttentionConfig,
     TransformerConfig,
     TransformerDecoderBlockLayerConfig,
     TransformerDecoderLayerConfig,
@@ -70,6 +71,8 @@ def build_masked_word_decoder(
     block = cast(TransformerEncoderBlockLayerConfig, stack.layer_config)
     layer = cast(TransformerEncoderLayerConfig, block.layer_model_config)
     embedding_dim = layer.embedding_dim
+    if isinstance(layer.attention_config, DisabledSelfAttentionConfig):
+        raise ValueError("Masked-word BERT requires attention in its byte encoder.")
     encoder_attention = cast(
         SelfAttentionConfig | SparseTopKAttentionConfig | SoftMixtureAttentionConfig,
         layer.attention_config,

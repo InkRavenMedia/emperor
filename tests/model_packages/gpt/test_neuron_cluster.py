@@ -2,17 +2,19 @@ import pytest
 import torch
 
 from emperor.datasets.text.language_modeling import WikiText103Hierarchical
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.neuron import NeuronCluster
 from emperor.transformer import TransformerDecoderLayerState
 from emperor.transformer.hierarchical import HierarchicalLanguageModelBatch
 from models.catalog import model_package
 from models.cli_selection import resolve_cli_selection
 from models.experiment_cli_parser import get_experiment_parser
+from tests.model_packages.test_gpt_soft_attention import assert_causal_feed_forward
 
 _GPT_PACKAGES = ("linear", "linear_adaptive", "expert_linear", "expert_linear_adaptive")
 
 
-def _build(name, *, hierarchical=False):
+def _build(name, *, hierarchical=False, **options):
     package = model_package(f"gpt/{name}")
     preset = "hierarchical" if hierarchical else "baseline"
     args = get_experiment_parser(package).parse_args(
@@ -60,7 +62,7 @@ def _build(name, *, hierarchical=False):
     config = package.build_configuration(
         package.resolve_preset(preset),
         dataset=WikiText103Hierarchical if hierarchical else None,
-        config_overrides=overrides,
+        config_overrides={**overrides, **options},
     )
     return package.build_model(config).eval()
 
@@ -81,6 +83,26 @@ def test_clustered_gpt_preserves_causal_token_logits(name):
     )
     assert isinstance(state, TransformerDecoderLayerState)
     assert len(trace.steps) == 1
+
+
+@pytest.mark.parametrize("name", _GPT_PACKAGES)
+def test_clustered_gpt_keeps_causal_soft_moe_without_self_attention(name):
+    torch.manual_seed(83)
+    model = _build(
+        name,
+        attn_enabled_flag=False,
+        expert_option=SoftMixtureOfExpertsConfig,
+        soft_moe_num_experts=2,
+        soft_moe_slots_per_expert=2,
+    )
+    assert isinstance(model.transformer, NeuronCluster)
+    assert len(model.transformer.cluster) == 2
+    assert_causal_feed_forward(model)
+
+
+def test_hierarchical_gpt_still_requires_attention_in_its_backbone():
+    with pytest.raises(ValueError, match="backbone_config requires .*self-attention"):
+        _build("linear", hierarchical=True, attn_enabled_flag=False)
 
 
 @pytest.mark.parametrize("name", _GPT_PACKAGES)
