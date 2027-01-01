@@ -285,3 +285,127 @@ def test_gpt_runtime_defaults_accept_soft_attention_and_reject_expert_keys_value
     )
     with pytest.raises(ValueError, match="expert key/value projections"):
         configuration(package_name, expert_attention_use_kv_expert_models_flag=True)
+
+
+def assert_causal_feed_forward(model):
+    """Check token logits, excluding global routing losses and tied output weights."""
+    assert not any("self_attention" in key for key in model.transformer.state_dict())
+    routers = [
+        module
+        for module in model.transformer.modules()
+        if isinstance(module, SOFT_ROUTER_TYPE)
+    ]
+    assert len(routers) >= 2
+    tokens = torch.tensor([[2, 5, 4, 3], [2, 7, 3, 5]])
+    embeddings = []
+    with model.token_embedding.register_forward_hook(
+        lambda module, args, output: embeddings.append(output)
+    ):
+        outputs = model(tokens, attention_mask=torch.ones_like(tokens))
+    assert all(torch.isfinite(output).all() for output in outputs)
+    logits = outputs[0]
+    gradient = torch.autograd.grad(logits[0, 1].square().sum(), embeddings[0])[0]
+    assert gradient[0, 0].abs().sum() > 0
+    assert torch.count_nonzero(gradient[0, 2:]) == 0
+    assert torch.count_nonzero(gradient[1]) == 0
+
+    with torch.no_grad():
+        for stop in range(1, tokens.size(1)):
+            prefix = tokens[:, :stop]
+            shorter = model(prefix, attention_mask=torch.ones_like(prefix))[0]
+            torch.testing.assert_close(shorter, logits[:, :stop], atol=2e-5, rtol=2e-5)
+        changed = tokens.clone()
+        changed[:, 2:] += 1
+        future = model(changed, attention_mask=torch.ones_like(tokens))[0]
+        torch.testing.assert_close(future[:, :2], logits[:, :2])
+        changed = tokens.clone()
+        changed[0, 0] = 9
+        past = model(changed, attention_mask=torch.ones_like(tokens))[0]
+        assert not torch.allclose(past[0, 1], logits[0, 1])
+        torch.testing.assert_close(past[1], logits[1])
+
+        valid = torch.tensor([[True, False, True, True], [False, True, True, False]])
+        padded = model(tokens, attention_mask=valid)[0]
+        changed = tokens.masked_fill(~valid, 10)
+        changed_logits = model(changed, attention_mask=valid)[0]
+        torch.testing.assert_close(padded[valid], changed_logits[valid])
+
+
+@pytest.mark.parametrize("package_name", GPT_EXPERT_PACKAGES)
+@pytest.mark.parametrize("recurrent", [False, True])
+def test_gpt_without_self_attention_keeps_prefix_routing_and_generation(
+    package_name, recurrent
+):
+    torch.manual_seed(83)
+    config = configuration(
+        package_name,
+        soft_attention=False,
+        attn_enabled_flag=False,
+        attn_num_heads=3,
+        expert_option=SoftMixtureOfExpertsConfig,
+        soft_moe_num_experts=2,
+        soft_moe_slots_per_expert=2,
+        recurrent_flag=recurrent,
+        recurrent_max_steps=2,
+        recurrent_no_gradient_transition_count=0,
+    )
+    model = model_package(package_name).build_model(config).eval()
+    assert_causal_feed_forward(model)
+    prompt = torch.tensor([[2, 5], [2, 7]])
+    expected = prompt
+    with torch.no_grad():
+        for _ in range(2):
+            scores = model(expected)[0][:, -1]
+            expected = torch.cat((expected, scores.argmax(-1, keepdim=True)), dim=1)
+    torch.testing.assert_close(model.generate(prompt, max_new_tokens=2), expected)
+
+
+@pytest.mark.parametrize("package_name", GPT_EXPERT_PACKAGES)
+def test_gpt_without_self_attention_validates_effective_sparse_capacity(package_name):
+    package = model_package(package_name)
+    options = dict(soft_attention=False, attn_enabled_flag=False)
+    for field in ("capacity_factor", "feed_forward_capacity_factor"):
+        with pytest.raises(ValueError, match="capacity_factor"):
+            package.build_model(configuration(package_name, **options, **{field: 0.5}))
+    config = configuration(
+        package_name,
+        **options,
+        capacity_factor=0.5,
+        feed_forward_capacity_factor=0.0,
+    )
+    decoder = config.experiment_config.decoder_config.layer_config.layer_model_config
+    feed_forward = decoder.feed_forward_config.stack_config
+    assert (
+        feed_forward.stack_config.layer_config.layer_model_config.capacity_factor == 0.0
+    )
+    package.build_model(config)
+
+
+def test_gpt_disabled_attention_keeps_the_byte_embedding_encoder():
+    package_name = "gpt/expert_linear_adaptive"
+    config = configuration(
+        package_name,
+        soft_attention=False,
+        attn_enabled_flag=False,
+        hierarchical_embedding_flag=True,
+        hierarchical_embedding_max_token_bytes=8,
+        lm_head_weight_tying_flag=False,
+    )
+    model = model_package(package_name).build_model(config).eval()
+    model.set_token_vocabulary(TOKENS)
+    assert not any("self_attention" in key for key in model.transformer.state_dict())
+    assert any("self_attention" in key for key in model.token_embedding.state_dict())
+    logits, loss = model(torch.tensor([[1, 2, 3], [2, 4, 5]]))
+    assert logits.shape == (2, 3, len(TOKENS))
+    assert torch.isfinite(logits).all() and torch.isfinite(loss)
+
+
+@pytest.mark.parametrize("package_name", GPT_EXPERT_PACKAGES)
+def test_gpt_disabled_attention_rejects_expert_kv(package_name):
+    with pytest.raises(ValueError, match="expert_attention_use_kv"):
+        configuration(
+            package_name,
+            soft_attention=False,
+            attn_enabled_flag=False,
+            expert_attention_use_kv_expert_models_flag=True,
+        )

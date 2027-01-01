@@ -79,6 +79,10 @@ class _ConfiguredExperts(ABC, Generic[_Settings, _Resolved, _Stack]):
     _builder: Callable[[_Resolved], _ExpertBuilder[_Stack]]
     dependencies: _Settings
 
+    @property
+    def expert_attention_use_kv_expert_models_flag(self) -> bool:
+        return self.dependencies.expert_attention_use_kv_expert_models_flag
+
     def _resolve(
         self, supplied: object, factory: Callable[..., object], *roles: object
     ) -> object:

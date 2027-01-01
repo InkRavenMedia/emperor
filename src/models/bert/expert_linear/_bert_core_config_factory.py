@@ -25,6 +25,7 @@ from emperor.transformer import (
 from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion, _transformer_stack
 from models._attention_experts import ProjectionFactory
+from models._attention_options import disabled_self_attention
 from models._attention_selection import select_attention
 from models.bert.expert_linear._control_factory_dependencies import (
     BertControlFactoryDependencies,
@@ -53,6 +54,8 @@ from ._residual import build_residual_config
 
 
 class _BertExpertConfigFactory(Protocol):
+    expert_attention_use_kv_expert_models_flag: bool
+
     def build_attention_config(
         self,
         *,
@@ -223,7 +226,18 @@ class BertCoreConfigFactory:
 
     def _build_encoder_layer_config(self) -> TransformerEncoderLayerConfig:
         options = self.encoder_options
-        attention_config = self._build_attention_config()
+        attention_config = (
+            disabled_self_attention(
+                self.attention_options,
+                projection_controls=self,
+                causal=options.causal_attention_mask_flag,
+                expert_kv=(
+                    self.expert_config_factory is not None
+                    and self.expert_config_factory.expert_attention_use_kv_expert_models_flag
+                ),
+            )
+            or self._build_attention_config()
+        )
         feed_forward_config = self._build_feed_forward_config()
         residual_config = AdditiveResidualConfig()
         return TransformerEncoderLayerConfig(

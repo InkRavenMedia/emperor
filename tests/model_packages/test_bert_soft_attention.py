@@ -13,13 +13,17 @@ from emperor.augmentations.adaptive_parameters import (
     OuterProductDynamicWeightConfig,
 )
 from emperor.experts import SoftMixtureOfExpertsConfig, SoftMoERouterConfig
+from emperor.neuron import NeuronCluster, NeuronSequenceRoutingOptions
 from emperor.sampler import RouterConfig
+from emperor.transformer import DisabledSelfAttentionConfig
 from models.catalog import model_package
 from tests.model_packages.test_bert_hierarchical_soft_moe import (
+    BERT_PACKAGES,
     TOKEN_TEXTS,
     configuration,
     inputs,
 )
+from tests.model_packages.test_gpt_soft_attention import assert_causal_feed_forward
 from tests.unit.test_expert_soft_moe import scoring_config
 
 SOFT_ROUTER_TYPE = SoftMoERouterConfig().registry_owner()
@@ -264,3 +268,106 @@ def test_bert_soft_attention_rejects_expert_key_value_configuration(package_name
             attention_soft_moe_config=routing_config,
             expert_attention_use_kv_expert_models_flag=True,
         )
+
+
+@pytest.mark.parametrize("package_name", BERT_PACKAGES)
+@pytest.mark.parametrize("wrapper", ["plain", "compressed", "clustered"])
+def test_bert_without_self_attention_honors_causal_override(package_name, wrapper):
+    torch.manual_seed(83)
+    controls = {}
+    if wrapper == "compressed":
+        controls.update(
+            recurrent_flag=True,
+            recurrent_initial_iterations=2,
+            recurrent_max_steps=2,
+            recurrent_no_gradient_transition_count=0,
+            recurrent_compression_slots=2,
+        )
+    elif wrapper == "clustered":
+        controls.update(
+            cluster_flag=True,
+            cluster_routing_mode=NeuronSequenceRoutingOptions.SEQUENTIAL,
+            cluster_x_axis_total_neurons=2,
+        )
+    config = configuration(
+        package_name,
+        hierarchical=False,
+        attn_enabled_flag=False,
+        attn_num_heads=3,
+        causal_attention_mask_flag=True,
+        **controls,
+    )
+    model = model_package(package_name).build_model(config).eval()
+    if wrapper == "clustered":
+        assert isinstance(model.transformer, NeuronCluster)
+        assert len(model.transformer.cluster) == 2
+    assert_causal_feed_forward(model)
+
+
+@pytest.mark.parametrize("package_name", BERT_PACKAGES)
+def test_bert_without_self_attention_keeps_bidirectional_routing_and_heads(
+    package_name,
+):
+    torch.manual_seed(83)
+    config = configuration(package_name, hierarchical=True, attn_enabled_flag=False)
+    model = model_package(package_name).build_model(config).eval()
+    model.set_token_vocabulary(TOKEN_TEXTS)
+    assert not any("self_attention" in key for key in model.transformer.state_dict())
+    assert any("self_attention" in key for key in model.token_embedding.state_dict())
+    ids, mask, segments = inputs()
+    mlm, nsp, loss = model(ids, mask, segments)
+    assert mlm.shape == (2, 4, len(TOKEN_TEXTS))
+    assert nsp.shape == (2, 2)
+    assert torch.isfinite(mlm).all() and torch.isfinite(nsp).all()
+    assert torch.isfinite(loss)
+    changed = ids.clone()
+    changed[:, -1] = 9
+    other_mlm, other_nsp, _ = model(changed, mask, segments)
+    assert not torch.allclose(mlm[0, 0], other_mlm[0, 0])
+    torch.testing.assert_close(mlm[1, :-1], other_mlm[1, :-1])
+    torch.testing.assert_close(nsp[1], other_nsp[1])
+
+
+def test_masked_word_decoder_still_requires_attention_in_its_byte_template():
+    from tests.support.hierarchical_embedding import embedding_config
+
+    byte_encoder = embedding_config(output_dim=8)
+    stack = byte_encoder.encoder_config.encoder_stack_config
+    stack.layer_config.layer_model_config.attention_config = (
+        DisabledSelfAttentionConfig(
+            batch_first_flag=True, causal_attention_mask_flag=False
+        )
+    )
+    with pytest.raises(ValueError, match="byte encoder"):
+        configuration(
+            "bert/expert_linear_adaptive",
+            hierarchical_embedding_config=byte_encoder,
+            hierarchical_masked_word_flag=True,
+            attn_enabled_flag=False,
+        )
+
+
+@pytest.mark.parametrize("package_name", EXPERT_BERT_PACKAGES)
+def test_bert_disabled_attention_rejects_expert_kv(package_name):
+    with pytest.raises(ValueError, match="expert_attention_use_kv"):
+        configuration(
+            package_name,
+            hierarchical=False,
+            attn_enabled_flag=False,
+            expert_attention_use_kv_expert_models_flag=True,
+        )
+
+
+@pytest.mark.parametrize("package_name", EXPERT_BERT_PACKAGES)
+def test_bert_disabled_causal_attention_rejects_sparse_capacity(package_name):
+    package = model_package(package_name)
+    options = dict(
+        hierarchical=False, soft=False, attn_enabled_flag=False, capacity_factor=0.5
+    )
+    with pytest.raises(ValueError, match="capacity_factor"):
+        package.build_model(
+            configuration(package_name, causal_attention_mask_flag=True, **options)
+        )
+    package.build_model(
+        configuration(package_name, causal_attention_mask_flag=False, **options)
+    )

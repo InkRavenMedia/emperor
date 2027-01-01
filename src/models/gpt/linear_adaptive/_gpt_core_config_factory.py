@@ -17,6 +17,7 @@ from emperor.transformer import (
 )
 from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion, _transformer_stack
+from models._attention_options import disabled_self_attention
 from models.gpt.linear_adaptive._control_factory_dependencies import (
     GptControlFactoryDependencies,
 )
@@ -187,7 +188,12 @@ class GptCoreConfigFactory:
     def _build_decoder_layer_config(self) -> TransformerDecoderLayerConfig:
         options = self.decoder_options
         residual_config = AdditiveResidualConfig()
-        self_attention_config = self._build_attention_config()
+        self_attention_config = (
+            disabled_self_attention(
+                self.attention_options, causal=True, projection_controls=self
+            )
+            or self._build_attention_config()
+        )
         feed_forward_config = self._build_feed_forward_config()
         return TransformerDecoderLayerConfig(
             embedding_dim=self.hidden_dim,

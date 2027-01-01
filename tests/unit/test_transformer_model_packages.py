@@ -294,6 +294,7 @@ class TestTransformerModelPackages(unittest.TestCase):
             for key in iter_supported_config_keys(gpt_config)
             if key.startswith(("ATTN_", "FF_"))
         }
+        expected.remove("ATTN_ENABLED_FLAG")
         expected.update({"ATTN_ZERO_ATTENTION_FLAG", "ATTN_OPTION"})
         recurrent_variant_fields = {
             f"{prefix}_RECURRENT_{suffix}"
@@ -363,6 +364,7 @@ class TestTransformerModelPackages(unittest.TestCase):
                 self.assertEqual(
                     {field.name for field in fields(attention)},
                     {
+                        "enabled_flag",
                         "num_heads",
                         "add_key_value_bias_flag",
                         "zero_attention_flag",

@@ -24,6 +24,7 @@ from emperor.transformer import (
     TransformerEncoderLayerConfig,
 )
 from models import _sequence_expansion, _transformer_stack
+from models._attention_options import disabled_self_attention
 from models._model_config import sequence_model_config
 from models._positional_embedding import build_position_config
 from models.bert.expert_linear_adaptive._boundary_config_factory import (
@@ -95,6 +96,9 @@ class BertBackendConfigBuilder(ABC):
             self.positional_embedding_options.auto_expand_flag
         )
         self.attention_options = options.attention_options
+        self.expert_attention_use_kv_expert_models_flag = (
+            options.expert_attention_use_kv_expert_models_flag
+        )
         self.attn_num_heads = self.attention_options.num_heads
         self.attn_num_layers = self.attention_options.num_layers
         self.attn_bias_flag = self.attention_options.bias_flag
@@ -265,7 +269,15 @@ class BertBackendConfigBuilder(ABC):
 
     def _build_encoder_layer_config(self) -> TransformerEncoderLayerConfig:
         options = self.encoder_options
-        attention_config = self._build_attention_config()
+        attention_config = (
+            disabled_self_attention(
+                self.attention_options,
+                projection_controls=self,
+                causal=options.causal_attention_mask_flag,
+                expert_kv=self.expert_attention_use_kv_expert_models_flag,
+            )
+            or self._build_attention_config()
+        )
         feed_forward_config = self._build_feed_forward_config()
         residual_config = AdditiveResidualConfig()
         return TransformerEncoderLayerConfig(

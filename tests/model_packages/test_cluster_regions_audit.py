@@ -104,12 +104,23 @@ def test_planes_requires_a_centered_planar_assignment(placement):
         configured({"models": {"small": {}}, **placement})
 
 
-def test_cli_run_replayed_in_workbench_and_python_without_the_region_file(tmp_path):
+@pytest.mark.parametrize("core_attention", [True, False])
+def test_cli_run_replayed_in_workbench_and_python_without_the_region_file(
+    tmp_path, core_attention
+):
     """Scenario D. Exercise a full image model and two distinct occupied sites."""
     layout = {
         "models": {
-            "small": {"stack_num_layers": 1, "soft_moe_num_experts": 2},
-            "deep": {"extends": "small", "stack_num_layers": 2},
+            "small": {
+                "stack_num_layers": 1,
+                "soft_moe_num_experts": 2,
+                "attn_enabled_flag": core_attention,
+            },
+            "deep": {
+                "extends": "small",
+                "stack_num_layers": 2,
+                "attn_enabled_flag": True,
+            },
         },
         "boxes": [{"minimum": [1, 1, 1], "maximum": [1, 1, 1], "model": "deep"}],
         "core": "small",
@@ -129,6 +140,8 @@ def test_cli_run_replayed_in_workbench_and_python_without_the_region_file(tmp_pa
         "14",
         "--hidden-dim",
         "8",
+        "--attn-enabled-flag",
+        str(core_attention).lower(),
         "--attention-option",
         "SelfAttentionConfig",
         "--expert-option",
@@ -156,9 +169,17 @@ def test_cli_run_replayed_in_workbench_and_python_without_the_region_file(tmp_pa
     ).eval()
     sites = source.transformer.cluster
     assert [site.nucleus.model_config.num_layers for site in sites.values()] == [2, 1]
-    assert sum(
-        p.numel() for p in sites["neuron_1_1_1"].nucleus.parameters()
-    ) == 2 * sum(p.numel() for p in sites["neuron_2_1_1"].nucleus.parameters())
+    deep = sites["neuron_1_1_1"].nucleus
+    small = sites["neuron_2_1_1"].nucleus
+    assert (small.model[0].model.self_attention_model is not None) is core_attention
+    assert deep.model[0].model.self_attention_model is not None
+    difference = sum(p.numel() for p in deep.parameters()) - 2 * sum(
+        p.numel() for p in small.parameters()
+    )
+    attention_parameters = sum(
+        p.numel() for p in deep.model[0].model.self_attention_layer.parameters()
+    )
+    assert difference == (0 if core_attention else 2 * attention_parameters)
     checkpoint = tmp_path / "classifier.pt"
     torch.save(source.state_dict(), checkpoint)
     serialized_plan = json.dumps(run_plan_to_wire(plan))
@@ -166,6 +187,7 @@ def test_cli_run_replayed_in_workbench_and_python_without_the_region_file(tmp_pa
     assert str(path) not in serialized_plan and "extends" not in serialized_plan
     (restored_run,) = run_plan_from_wire(json.loads(serialized_plan)).runs
     normalized = dict(restored_run.overrides)
+    assert normalized["ATTN_ENABLED_FLAG"] is core_attention
     assert [
         box["model"] for box in json.loads(normalized["CLUSTER_REGIONS"])["boxes"]
     ] == ["deep", "small"]
