@@ -77,7 +77,9 @@ class RecurrentSequenceLayout:
         layouts: set[bool] = set()
         implicit_causal = False
         for module in cls.layout_modules(block):
-            cfg = getattr(module, "cfg", None)
+            cfg = getattr(
+                module, "sequence_layout_config", getattr(module, "cfg", None)
+            )
             batch_first = getattr(cfg, "batch_first_flag", None)
             if (
                 batch_first is None

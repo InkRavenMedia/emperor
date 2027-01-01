@@ -1358,3 +1358,59 @@ def test_dense_adaptive_bias_router_ignores_padding():
     empty = router(padded_inputs, torch.zeros_like(active_mask))
     assert all(torch.count_nonzero(weights) == 0 for weights in empty.weights)
     assert empty.loss is None
+
+
+@pytest.mark.parametrize("decoder", [False, True])
+@pytest.mark.parametrize("batch_first", [True, False])
+def test_disabled_self_keeps_two_masked_causal_routing_stages(decoder, batch_first):
+    from emperor.transformer import DisabledSelfAttentionConfig
+    from tests.unit.test_transformer_adaptive_grouping import (
+        decoder_config,
+        encoder_config,
+    )
+
+    torch.manual_seed(201)
+    cfg = decoder_config() if decoder else encoder_config(grouped_feed_forward=False)
+    disabled = DisabledSelfAttentionConfig(batch_first, True)
+    if decoder:
+        cfg.self_attention_config = disabled
+        mask_name = "key_padding_mask"
+    else:
+        cfg.attention_config = disabled
+        mask_name = "source_key_padding_mask"
+    cfg.feed_forward_config = feed_forward_config(4)
+    layer = cfg.build().double().eval()
+    assert (
+        len(
+            {
+                id(module)
+                for module in layer.modules()
+                if isinstance(module, RouterModel)
+            }
+        )
+        == 2
+    )
+
+    def run(x, padding):
+        inputs = x if batch_first else x.transpose(0, 1)
+        out, loss = layer(inputs, **{mask_name: padding})
+        assert loss.ndim == 0 and loss.isfinite()
+        return out if batch_first else out.transpose(0, 1)
+
+    x = torch.randn(2, 5, 4, dtype=torch.double, requires_grad=True)
+    mask = torch.tensor([[False, True, False, False, False], [False] * 5])
+    output = run(x, mask)
+    for end in range(1, x.size(1)):
+        torch.testing.assert_close(output[:, :end], run(x[:, :end], mask[:, :end]))
+    changed = x.detach().clone()
+    changed[1] *= -4
+    changed[0, 1] = 100
+    changed[0, 4] = -100
+    additive = torch.zeros_like(mask, dtype=x.dtype).masked_fill(mask, -torch.inf)
+    torch.testing.assert_close(
+        run(changed, additive)[0, [0, 2, 3]], output[0, [0, 2, 3]]
+    )
+    gradient = torch.autograd.grad(output[0, 3].sum(), x)[0]
+    assert gradient[0, 0].count_nonzero() > 0
+    assert not gradient[0, [1, 4]].count_nonzero()
+    assert not gradient[1].count_nonzero()
