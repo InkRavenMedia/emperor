@@ -300,6 +300,7 @@ class TestTransformerModelPackages(unittest.TestCase):
             for prefix in ("ATTN", "FF")
             for suffix in (
                 "COMPOSITION_OPTION",
+                "VARIANT_CONFIG",
                 "ANSWER_UPDATE_COUNT",
                 "HIGH_BLOCK_CONFIG",
                 "HIGH_CYCLES",
