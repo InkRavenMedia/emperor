@@ -44,6 +44,9 @@ class ExpertConfigDependencies:
 class ExpertConfigFactory:
     def __init__(self, dependencies: ExpertConfigDependencies) -> None:
         self.dependencies = dependencies
+        self.expert_attention_use_kv_expert_models_flag = (
+            dependencies.expert_attention_use_kv_expert_models_flag
+        )
         config_module = config
         self.encoder_options = config_defaults.resolve_options(
             dependencies.encoder_options,
@@ -151,7 +154,7 @@ class ExpertConfigFactory:
                 self.expert_recurrent_controller_options
             ),
             expert_attention_use_kv_expert_models_flag=(
-                dependencies.expert_attention_use_kv_expert_models_flag
+                self.expert_attention_use_kv_expert_models_flag
             ),
         )
         return BertExpertConfigFactory(expert_dependencies)

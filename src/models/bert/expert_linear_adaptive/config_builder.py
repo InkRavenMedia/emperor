@@ -79,9 +79,6 @@ class BertExpertLinearAdaptiveConfigBuilder(
         self.expert_recurrent_controller_options = (
             options.expert_recurrent_controller_options
         )
-        self.expert_attention_use_kv_expert_models_flag = (
-            options.expert_attention_use_kv_expert_models_flag
-        )
         super().__init__(options, experiment_config_type=ExperimentConfig)
 
     def _build_feed_forward_base_stack_config(self) -> MixtureOfExpertsModelConfig:

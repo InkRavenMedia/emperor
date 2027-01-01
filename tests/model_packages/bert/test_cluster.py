@@ -46,7 +46,8 @@ def test_bert_cluster_preserves_token_positions_and_heads(variant):
     torch.testing.assert_close(nsp, changed_nsp)
 
 
-def test_causal_bert_rejects_learned_whole_sequence_routing():
+@pytest.mark.parametrize("enabled", [True, False])
+def test_causal_bert_rejects_learned_whole_sequence_routing(enabled):
     package = model_package("bert/linear")
     preset = package.resolve_preset("causal")
     clustered = cli_values(
@@ -55,4 +56,6 @@ def test_causal_bert_rejects_learned_whole_sequence_routing():
         preset="causal",
     )
     with pytest.raises(ValueError, match="Causal attention"):
-        package.build_configuration(preset, config_overrides=clustered)
+        package.build_configuration(
+            preset, config_overrides={**clustered, "attn_enabled_flag": enabled}
+        )

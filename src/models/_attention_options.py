@@ -1,9 +1,10 @@
 """Configuration fields shared by package attention paths and their runtime adapters."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from operator import getitem
 from types import ModuleType
-from typing import Annotated, Any, Union, cast, get_args, get_type_hints
+from typing import Annotated, Any, Protocol, Union, cast, get_args, get_type_hints
 
 from emperor.attention import (
     AttentionNormalizerOptions,
@@ -16,12 +17,14 @@ from emperor.attention import (
 from emperor.experts import MixtureOfExpertsModelConfig
 from emperor.layers import LayerStackConfig, RecurrentCompositionConfig
 from emperor.linears import LinearLayerConfig
+from emperor.transformer import DisabledSelfAttentionConfig
 from model_runtime.packages.configuration_metadata import Section
 from models._adaptive_config_types import recurrent_config_types
 from models._attention_source_memory import (
     SOURCE_MEMORY_FIELDS,
     AttentionSourceMemoryOptions,
 )
+from models._learned_grouping import GROUPING_FIELDS
 
 Variant = AttentionVariants.SelfProcessing | AttentionVariants.Cross
 Projection = (
@@ -34,6 +37,7 @@ Projection = (
 
 @dataclass(frozen=True, kw_only=True)
 class AttentionPathOptions(AttentionSourceMemoryOptions):
+    enabled_flag: bool = True
     attention_option: type[Variant] | None = None
     variant_config: Variant | None = None
     weight_dropout_probability: float | None = None
@@ -52,12 +56,81 @@ class AttentionPathOptions(AttentionSourceMemoryOptions):
 SELECTION_FIELDS = tuple(
     item.name
     for item in fields(AttentionPathOptions)
-    if item.name not in SOURCE_MEMORY_FIELDS
+    if item.name != "enabled_flag" and item.name not in SOURCE_MEMORY_FIELDS
 )
 FLAT_FIELDS = {
     name if name == "attention_option" else f"attn_{name}": name
-    for name in (*SOURCE_MEMORY_FIELDS, *SELECTION_FIELDS)
+    for name in ("enabled_flag", *SOURCE_MEMORY_FIELDS, *SELECTION_FIELDS)
 }
+
+
+class _ProjectionControls(Protocol):
+    @property
+    def attention_projection_layer_controller_options(self) -> object: ...
+
+    @property
+    def attention_projection_dynamic_memory_options(self) -> object: ...
+
+    @property
+    def attention_projection_recurrent_controller_options(self) -> object: ...
+
+
+def reject_disabled_attention_grouping(
+    values: Mapping[str, object], *prefixes: str
+) -> None:
+    """Check only explicit path settings before shared grouping is inherited."""
+    for prefix in prefixes:
+        for field in GROUPING_FIELDS:
+            key = prefix + field
+            if values.get(key) is not None:
+                raise ValueError(f"{key} requires enabled attention.")
+
+
+def disabled_self_attention(
+    options: AttentionPathOptions,
+    *,
+    causal: bool,
+    expert_kv: bool = False,
+    projection_controls: _ProjectionControls | None = None,
+) -> DisabledSelfAttentionConfig | None:
+    """Resolve the path before constructing projections, memory or expert routers."""
+    if not isinstance(cast(object, options.enabled_flag), bool):
+        raise TypeError("attn_enabled_flag must be a boolean.")
+    if options.enabled_flag:
+        return None
+    if expert_kv:
+        raise ValueError(
+            "expert_attention_use_kv_expert_models_flag requires enabled attention."
+        )
+    for name in (
+        "source_memory_flag",
+        "add_key_value_bias_flag",
+        "zero_attention_flag",
+    ):
+        if getattr(options, name, False):
+            raise ValueError(f"{name} requires enabled attention.")
+    for name in (*SOURCE_MEMORY_FIELDS, *SELECTION_FIELDS, "attention_soft_moe_config"):
+        if name.endswith("_config") and getattr(options, name, None) is not None:
+            raise ValueError(f"{name} requires enabled attention.")
+    if projection_controls is not None:
+        layer = projection_controls.attention_projection_layer_controller_options
+        memory = projection_controls.attention_projection_dynamic_memory_options
+        recurrent = (
+            projection_controls.attention_projection_recurrent_controller_options
+        )
+        for owner, name in (
+            (layer, "stack_gate_flag"),
+            (layer, "stack_halting_flag"),
+            (memory, "memory_flag"),
+            (recurrent, "recurrent_flag"),
+            (recurrent, "recurrent_stack_gate_flag"),
+            (recurrent, "recurrent_stack_halting_flag"),
+        ):
+            if getattr(owner, name, False):
+                raise ValueError(f"attn_{name} requires enabled attention.")
+    return DisabledSelfAttentionConfig(
+        batch_first_flag=True, causal_attention_mask_flag=causal
+    )
 
 
 PATH_FIELDS = {
@@ -90,6 +163,10 @@ def _declare_path(
     annotations = namespace["__annotations__"]
     objects = namespace.setdefault("_CONFIG_OBJECT_TYPES", {})
     section = Section((title, "Attention mechanism"))
+    if selector == "ATTENTION_OPTION":
+        key = f"{prefix}_ENABLED_FLAG"
+        namespace.setdefault(key, True)
+        annotations[key] = Annotated[bool, section]
     choices = tuple(
         choice
         for choice in variants

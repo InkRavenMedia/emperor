@@ -20,12 +20,14 @@ from emperor.layers import (
 )
 from emperor.memory import DynamicMemoryConfig
 from emperor.transformer import (
+    DisabledSelfAttentionConfig,
     FeedForwardConfig,
     TransformerDecoderBlockLayerConfig,
     TransformerEncoderBlockLayerConfig,
 )
 from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion, _transformer_stack
+from models._attention_options import AttentionPathOptions, disabled_self_attention
 from models._linear_stack import LayerStackSettings, LinearStackFactory
 from models._residual_stack import ResidualStackSettings, build_residual_config
 from models._stack_controllers import (
@@ -173,9 +175,19 @@ class DenseTextCore(ABC):
         )
         return stage_config
 
-    def _build_attention_config(self) -> AttentionVariants.SelfProcessing:
+    def _build_attention_config(
+        self,
+    ) -> AttentionVariants.SelfProcessing | DisabledSelfAttentionConfig:
         stage_options = self._stage_options
         attention_options = self.attention_options
+        causal = self._causal_attention(stage_options)
+        disabled = disabled_self_attention(
+            cast(AttentionPathOptions, attention_options),
+            causal=causal,
+            projection_controls=self,
+        )
+        if disabled is not None:
+            return disabled
         source_memory_config = _source_memory.build_source_memory_config(
             attention_options
         )
@@ -195,7 +207,7 @@ class DenseTextCore(ABC):
             hidden_dim=self.hidden_dim,
             sequence_length=self.sequence_length,
             dropout_probability=stage_options.dropout_probability,
-            causal_attention_mask_flag=self._causal_attention(stage_options),
+            causal_attention_mask_flag=causal,
             source_memory_config=source_memory_config,
             projection_model_config=projection_model_config,
         )

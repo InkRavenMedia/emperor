@@ -20,6 +20,7 @@ from emperor.layers import (
 )
 from emperor.neuron import NeuronClusterConfig, NeuronSequenceRoutingOptions
 from emperor.transformer import (
+    DisabledSelfAttentionConfig,
     SequenceExpansionConfig,
     TransformerDecoderBlockLayer,
     TransformerDecoderBlockLayerConfig,
@@ -256,7 +257,7 @@ def with_expansion_attention_capacity(
             raise ValueError("Expansion requires a configured self-attention path.")
         if isinstance(self_attention, (MixerAttentionConfig, TokenMixerConfig)):
             self_attention.sequence_length = capacity
-        else:
+        elif not isinstance(self_attention, DisabledSelfAttentionConfig):
             self_attention.target_sequence_length = capacity
             self_attention.source_sequence_length = capacity
         if cross_attention is not None:
@@ -276,7 +277,7 @@ def bind_expansion_compression_capacity(config: ConfigBase) -> None:
         attention = getattr(layer, "self_attention_config", None) or getattr(
             layer, "attention_config", None
         )
-        if attention is None:
+        if attention is None or isinstance(attention, DisabledSelfAttentionConfig):
             continue
         if isinstance(attention, (MixerAttentionConfig, TokenMixerConfig)):
             attention.sequence_length = _processing_capacity(

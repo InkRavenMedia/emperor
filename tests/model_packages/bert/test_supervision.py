@@ -473,10 +473,15 @@ def test_training_labels_are_released_after_a_failed_comparison():
     model._model_step(batch).backward()
 
 
-def test_injected_causal_attention_is_rejected_before_encoder_initialization():
+@pytest.mark.parametrize("enabled", [True, False])
+def test_injected_causal_attention_is_rejected_before_encoder_initialization(enabled):
     package = model_package("bert/linear")
     causal = package.build_configuration(
-        config_overrides={**SETTINGS, "causal_attention_mask_flag": True}
+        config_overrides={
+            **SETTINGS,
+            "causal_attention_mask_flag": True,
+            "attn_enabled_flag": enabled,
+        }
     )
     guided = package.build_configuration(
         config_overrides={

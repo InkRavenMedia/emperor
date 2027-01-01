@@ -500,3 +500,131 @@ def test_adaptive_generator_penalty_must_have_a_loss_path_in_real_models(site, s
                 ),
             )
     assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("name", PACKAGES)
+def test_self_processing_opt_out_keeps_only_the_feed_forward_path(name):
+    from emperor.transformer import TransformerDecoderLayer, TransformerEncoderLayer
+
+    package = model_package(name)
+    options = parse_overrides(name, "--attn-enabled-flag", "false")
+    assert options["attn_enabled_flag"] is False
+    assert (
+        package.runtime_defaults_spec.serialize_overrides(options)["ATTN_ENABLED_FLAG"]
+        is False
+    )
+    config = configuration(
+        name, attn_source_memory_flag=False, attn_num_heads=3, **options
+    )
+    model = package.build_model(config).eval()
+    (layer,) = (
+        m
+        for m in model.modules()
+        if isinstance(m, (TransformerEncoderLayer, TransformerDecoderLayer))
+    )
+    assert layer.self_attention_layer is layer.self_attention_model is None
+    assert not any("self_attention" in key for key in model.state_dict())
+    outputs = run_model(model, name)
+    loss = sum(
+        item.square().mean() for item in outputs if isinstance(item, torch.Tensor)
+    )
+    assert loss.isfinite()
+    loss.backward()
+    assert any(
+        p.grad is not None and p.grad.isfinite().all()
+        for p in layer.feed_forward_model.parameters()
+    )
+    restored = package.build_model(config).eval()
+    restored.load_state_dict(model.state_dict(), strict=True)
+
+
+@pytest.mark.parametrize(
+    "settings, reason",
+    [
+        ({"attn_source_memory_flag": True}, "source_memory_flag"),
+        ({"attn_variant_config": A.SelfAttentionConfig()}, "variant_config"),
+        (
+            {"attn_query_model_config": LinearLayerConfig(bias_flag=False)},
+            "query_model_config",
+        ),
+        ({"expert_attention_use_kv_expert_models_flag": True}, "expert"),
+        (
+            {
+                "attention_option": A.SoftMixtureAttentionConfig,
+                "attention_soft_moe_slots_per_expert": 2,
+            },
+            "attention_soft_moe",
+        ),
+    ],
+)
+def test_disabled_self_processing_rejects_attention_only_components(settings, reason):
+    with pytest.raises(ValueError, match=reason):
+        configuration(
+            "vit/expert_linear",
+            attn_enabled_flag=False,
+            **({"attn_source_memory_flag": False} | settings),
+        )
+
+
+@pytest.mark.parametrize(
+    "name", ["vit/linear", "gpt/linear_adaptive", "bert/expert_linear_adaptive"]
+)
+@pytest.mark.parametrize(
+    "control",
+    ["stack_gate_flag", "stack_halting_flag", "memory_flag", "recurrent_flag"],
+)
+def test_disabled_self_processing_rejects_projection_controllers(name, control):
+    with pytest.raises(ValueError, match=control):
+        configuration(
+            name,
+            attn_source_memory_flag=False,
+            attn_enabled_flag=False,
+            **{"attn_" + control: True},
+        )
+
+
+def test_typed_vit_options_preserve_the_flag_without_creating_a_router():
+    from dataclasses import replace
+
+    from emperor.transformer import DisabledSelfAttentionConfig
+    from models.vit.linear.config_builder import VitLinearConfigBuilder
+    from models.vit.linear.runtime_defaults import runtime_from_flat
+
+    runtime = runtime_from_flat(
+        {"attn_enabled_flag": False, "attention_option": A.FourierMixerConfig}
+    )
+    assert runtime.attention_options.enabled_flag is False
+    cfg = VitLinearConfigBuilder(runtime=runtime).build()
+    layer = cfg.experiment_config.encoder_config.layer_config.layer_model_config
+    assert layer.attention_config == DisabledSelfAttentionConfig(
+        batch_first_flag=True, causal_attention_mask_flag=False
+    )
+    invalid = replace(
+        runtime, attention_options=replace(runtime.attention_options, enabled_flag=0)
+    )
+    with pytest.raises(TypeError, match="enabled_flag"):
+        VitLinearConfigBuilder(runtime=invalid).build()
+
+
+@pytest.mark.parametrize("name", [name for name in PACKAGES if "expert" in name])
+def test_inactive_mixture_attention_selector_does_not_bind_a_router(name):
+    from emperor.experts import SoftMixtureOfExpertsConfig, SoftMoERouterConfig
+
+    package = model_package(name)
+    cfg = configuration(
+        name,
+        attn_enabled_flag=False,
+        attn_source_memory_flag=False,
+        attention_option=A.SoftMixtureAttentionConfig,
+        expert_option=SoftMixtureOfExpertsConfig,
+        soft_moe_num_experts=3,
+        soft_moe_slots_per_expert=2,
+        ff_num_layers=1,
+    )
+    model = package.build_model(cfg)
+    routers = [
+        path
+        for path, module in model.named_modules()
+        if isinstance(getattr(module, "cfg", None), SoftMoERouterConfig)
+    ]
+    assert len(routers) == 2 and all("feed_forward" in path for path in routers)
