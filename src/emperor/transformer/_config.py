@@ -20,7 +20,17 @@ if TYPE_CHECKING:
     )
 
 
-DecoderSelfAttentionConfig = AttentionVariants.SelfProcessing
+@dataclass
+class DisabledSelfAttentionConfig(ConfigBase):
+    """Omit the self sublayer while retaining the token layout and routing contract."""
+
+    batch_first_flag: bool
+    causal_attention_mask_flag: bool
+
+
+DecoderSelfAttentionConfig = (
+    AttentionVariants.SelfProcessing | DisabledSelfAttentionConfig
+)
 DecoderCrossAttentionConfig = AttentionVariants.Cross
 
 
@@ -39,7 +49,7 @@ class TransformerEncoderLayerConfig(ConfigBase):
         "Optional residual connection config applied to every encoder sub-block join."
     )
     attention_config: "DecoderSelfAttentionConfig | None" = optional_field(
-        "Supported self-processing configuration for the encoder attention sub-block."
+        "Encoder self processing, or DisabledSelfAttentionConfig to run only the feed-forward sublayer."
     )
     feed_forward_config: "FeedForwardConfig | SwiGLUFeedForwardConfig | None" = (
         optional_field("Feed-forward configuration for the encoder sub-block.")
@@ -81,7 +91,7 @@ class TransformerDecoderLayerConfig(ConfigBase):
         "Optional residual connection config applied to every decoder sub-block join."
     )
     self_attention_config: "DecoderSelfAttentionConfig | None" = optional_field(
-        "Self-attention configuration for the decoder sub-block."
+        "Decoder self processing, or DisabledSelfAttentionConfig to retain only cross attention (if set) and feed-forward."
     )
     cross_attention_config: "DecoderCrossAttentionConfig | None" = optional_field(
         "Cross-attention configuration querying encoder outputs."

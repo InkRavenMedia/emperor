@@ -475,3 +475,27 @@ def test_validation_rejects_before_resolved_dimensions_escape_or_allocation() ->
     assert config.backbone_config.input_dim is None
     assert config.decoding_config.conditioning_dim is None
     assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("role", ["backbone", "embedding", "decoding"])
+def test_hierarchical_paths_require_real_attention(role):
+    from emperor.transformer import DisabledSelfAttentionConfig
+    from tests.support.hierarchical_decoding import decoder_config
+    from tests.support.hierarchical_embedding import embedding_config
+
+    disabled = DisabledSelfAttentionConfig(True, role != "embedding")
+    if role == "backbone":
+        config = reference()
+        backbone_layer(config).self_attention_config = disabled
+    elif role == "embedding":
+        config = embedding_config()
+        stack = config.encoder_config.encoder_stack_config
+        stack.layer_config.layer_model_config.attention_config = disabled
+    else:
+        config = decoder_config()
+        stack = config.decoder_config.decoder_stack_config
+        stack.layer_config.layer_model_config.self_attention_config = disabled
+    before = torch.random.get_rng_state()
+    with pytest.raises((TypeError, ValueError), match="attention"):
+        config.build()
+    assert torch.equal(before, torch.random.get_rng_state())

@@ -85,6 +85,8 @@ class Transformer(TransformerConstructionMixin, Module):
         return TransformerLayout.from_axes(
             source_axes,
             target_axes,
+            source_self_disabled=TransformerLayout.has_disabled_self(encoder),
+            target_self_disabled=TransformerLayout.has_disabled_self(decoder),
             uses_cross_attention=cross_attention,
             ignores_cross_masks=not cross_attention
             and any(
@@ -130,6 +132,10 @@ class Transformer(TransformerConstructionMixin, Module):
         self.VALIDATOR.validate_recurrent_layout(
             self.__layout, source_token_embeddings, target_token_embeddings
         )
+        if self.__layout.source_self_disabled:
+            self.VALIDATOR.validate_disabled_self_mask(source_attention_mask)
+        if self.__layout.target_self_disabled:
+            self.VALIDATOR.validate_disabled_self_mask(target_attention_mask)
         encoder_state = self.__run_encoder_if_present(
             source_token_embeddings=source_token_embeddings,
             source_key_padding_mask=source_key_padding_mask,

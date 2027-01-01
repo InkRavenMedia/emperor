@@ -15,6 +15,7 @@ TRANSFORMER_EXPORTS = (
     "TransformerEncoderLayerState",
     "Transformer",
     "TransformerConfig",
+    "DisabledSelfAttentionConfig",
     "TransformerEncoderLayer",
     "TransformerEncoderBlockLayer",
     "TransformerDecoderBlockLayer",
@@ -71,6 +72,7 @@ class TestTransformerInterface(unittest.TestCase):
         expected_modules = {
             "SequenceExpansionConfig": "emperor.transformer.sequence_expansion._config",
             "TransformerConfig": "emperor.transformer._config",
+            "DisabledSelfAttentionConfig": "emperor.transformer._config",
             "TransformerEncoderLayerConfig": "emperor.transformer._config",
             "TransformerEncoderBlockLayerConfig": "emperor.transformer._config",
             "TransformerDecoderBlockLayerConfig": "emperor.transformer._config",

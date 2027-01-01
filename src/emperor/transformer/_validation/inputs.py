@@ -29,6 +29,33 @@ if TYPE_CHECKING:
 
 class TransformerInputValidator:
     @staticmethod
+    def validate_disabled_self_inputs(hidden: object, padding: object) -> None:
+        if not isinstance(hidden, Tensor) or not hidden.is_floating_point():
+            raise TypeError("Transformer inputs must be floating point tensors.")
+        if hidden.ndim not in (2, 3) or min(hidden.shape) < 1:
+            raise ValueError(
+                "Transformer inputs must be nonempty rank two or three tensors."
+            )
+        if padding is None:
+            return
+        if not isinstance(padding, Tensor) or padding.device != hidden.device:
+            raise ValueError("key_padding_mask must be a tensor on the input device.")
+        if padding.dtype != torch.bool and (
+            not padding.is_floating_point()
+            or (not padding.is_meta and not ((padding == 0) | padding.isneginf()).all())
+        ):
+            raise ValueError(
+                "key_padding_mask must use Boolean exclusions or additive 0/-inf values."
+            )
+
+    @staticmethod
+    def validate_disabled_self_mask(attention_mask: Tensor | None) -> None:
+        if attention_mask is not None:
+            raise ValueError(
+                "A pairwise attention_mask requires an active self-attention sublayer."
+            )
+
+    @staticmethod
     def __batch_first(hidden: Tensor, explicit: bool | None) -> bool | None:
         if explicit is not None:
             return explicit
@@ -57,6 +84,13 @@ class TransformerInputValidator:
         encoder_output: Tensor | None = None,
         encoder_padding_mask: Tensor | None = None,
     ) -> None:
+        attention = cast("_AttentionInputs | None", model.self_attention_model)
+        if attention is None:
+            cls.validate_disabled_self_mask(attention_mask)
+            if model.feed_forward_layer.uses_soft_moe and hidden.ndim != 3:
+                raise ValueError(
+                    "Soft MoE FeedForward requires rank-three sequence input."
+                )
         explicit_mask = attention_mask is not None or (
             cross_model is not None and cross_attention_mask is not None
         )
@@ -65,11 +99,13 @@ class TransformerInputValidator:
                 "Soft MoE does not support explicit pairwise attention masks."
             )
         grouping = model.grouping
-        attention = cast("_AttentionInputs", model.self_attention_model)
-        if (
-            grouping.enabled
-            and (padding_mask is not None or attention_mask is not None)
-        ) or (cross_model is not None and attention_mask is not None):
+        if attention is not None and (
+            (
+                grouping.enabled
+                and (padding_mask is not None or attention_mask is not None)
+            )
+            or (cross_model is not None and attention_mask is not None)
+        ):
             attention.validate_attention_masks(
                 hidden, hidden, padding_mask, attention_mask
             )
@@ -77,7 +113,8 @@ class TransformerInputValidator:
             cross_model is not None
             and encoder_output is not None
             and (
-                encoder_padding_mask is not None
+                attention is None
+                or encoder_padding_mask is not None
                 or cross_attention_mask is not None
                 or padding_mask is not None
                 or attention_mask is not None
@@ -94,7 +131,12 @@ class TransformerInputValidator:
             )
         if not grouping.enabled:
             return
-        batch_first = cls.__batch_first(hidden, attention.batch_first_flag)
+        batch_first = cls.__batch_first(
+            hidden,
+            attention.batch_first_flag
+            if attention is not None
+            else model.feed_forward_layer.batch_first,
+        )
         cls.validate_batch_layout(batch_first)
         grouping.validate_sequence(hidden, batch_first=cast(bool, batch_first))
         grouping.validate_padding(padding_mask)
@@ -110,6 +152,10 @@ class TransformerInputValidator:
         source_token_embeddings: "Tensor",
         source_key_padding_mask: "Tensor | None" = None,
     ) -> None:
+        if model.self_attention_layer is None:
+            cls.validate_disabled_self_inputs(
+                source_token_embeddings, source_key_padding_mask
+            )
         cls._validate_last_dim(
             source_token_embeddings, model.embedding_dim, "source_token_embeddings"
         )
@@ -127,6 +173,10 @@ class TransformerInputValidator:
         encoder_output: "Tensor | None",
         target_key_padding_mask: "Tensor | None" = None,
     ) -> None:
+        if model.self_attention_layer is None:
+            cls.validate_disabled_self_inputs(
+                target_token_embeddings, target_key_padding_mask
+            )
         cls._validate_last_dim(
             target_token_embeddings, model.embedding_dim, "target_token_embeddings"
         )
@@ -142,6 +192,8 @@ class TransformerInputValidator:
                 "TransformerDecoderLayer with cross-attention requires "
                 "encoder_output, received None."
             )
+        if model.self_attention_layer is None:
+            cls.validate_disabled_self_inputs(encoder_output, None)
         if target_token_embeddings.ndim == 3:
             target_layout = cls.__batch_first(
                 target_token_embeddings, model.feed_forward_layer.batch_first

@@ -1,4 +1,5 @@
 from emperor.transformer._config import (
+    DisabledSelfAttentionConfig,
     TransformerConfig,
     TransformerDecoderBlockLayerConfig,
     TransformerDecoderLayerConfig,
@@ -38,6 +39,7 @@ __all__ = (
     "TransformerEncoderLayerState",
     "Transformer",
     "TransformerConfig",
+    "DisabledSelfAttentionConfig",
     "TransformerEncoderLayer",
     "TransformerEncoderBlockLayer",
     "TransformerDecoderBlockLayer",
