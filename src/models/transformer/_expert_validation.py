@@ -9,6 +9,7 @@ from emperor.experts import (
     SoftMixtureOfExpertsConfig,
     SparseTopKMixtureOfExpertsConfig,
 )
+from models.transformer._attention import attention_enabled
 
 from ._submodule import PathSettings, StackSettings
 
@@ -26,6 +27,7 @@ class _StackCounts(Protocol):
 
 class _AttentionPath(PathSettings[_OptionalDimensions, StackSettings], Protocol):
     num_heads: Final[int]
+    enabled_flag: Final[bool]
 
 
 class _Experts(Protocol):
@@ -202,6 +204,8 @@ def validate_runtime(runtime: ExpertSettings) -> None:
         ("decoder_cross_attn", runtime.decoder_cross_attention_options),
     )
     for name, options in attention_paths:
+        if not attention_enabled(name, options):
+            continue
         _positive_integer(f"{name}_num_heads", options.num_heads)
         if runtime.model_dim % options.num_heads:
             raise ValueError(f"{name}_num_heads must divide model_dim.")
@@ -229,5 +233,13 @@ def validate_runtime(runtime: ExpertSettings) -> None:
     ):
         _validate_path(name, options)
 
+    if (
+        runtime.attention_expert_options.use_kv_expert_models_flag
+        and not runtime.encoder_attention_options.enabled_flag
+        and not runtime.decoder_self_attention_options.enabled_flag
+    ):
+        raise ValueError(
+            "Transformer expert key/value projections require self-attention."
+        )
     _validate_experts("attention_expert", runtime.attention_expert_options)
     _validate_experts("feed_forward_expert", runtime.feed_forward_expert_options)

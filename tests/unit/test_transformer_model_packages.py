@@ -322,6 +322,10 @@ class TestTransformerModelPackages(unittest.TestCase):
         ):
             with self.subTest(package=package):
                 config = import_module(f"models.transformer.{package}.config")
+                self.assertTrue(config.ENCODER_ATTN_ENABLED_FLAG)
+                self.assertTrue(config.DECODER_SELF_ATTN_ENABLED_FLAG)
+                self.assertFalse(hasattr(config, "ATTN_ENABLED_FLAG"))
+                self.assertFalse(hasattr(config, "DECODER_CROSS_ATTN_ENABLED_FLAG"))
                 actual = {
                     key
                     for key in iter_supported_config_keys(config)
@@ -435,6 +439,8 @@ class TestTransformerModelPackages(unittest.TestCase):
                     runtime_defaults.runtime_from_flat({key.lower(): value})
 
             declared_scoped_keys = (
+                "ENCODER_ATTN_ENABLED_FLAG",
+                "DECODER_SELF_ATTN_ENABLED_FLAG",
                 "ENCODER_ATTN_NUM_HEADS",
                 "DECODER_SELF_ATTN_NUM_HEADS",
                 "DECODER_CROSS_ATTN_NUM_HEADS",

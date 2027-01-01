@@ -3,6 +3,8 @@ from __future__ import annotations
 import math
 from numbers import Integral, Real
 
+from models.transformer._attention import attention_enabled
+
 from .runtime_options import RuntimeOptions
 
 
@@ -121,6 +123,8 @@ def validate_runtime(runtime: RuntimeOptions) -> None:
         ("decoder_cross_attn", runtime.decoder_cross_attention_options),
     )
     for name, options in attention_paths:
+        if not attention_enabled(name, options):
+            continue
         _positive_integer(f"{name}_num_heads", options.num_heads)
         if runtime.model_dim % options.num_heads:
             raise ValueError(f"{name}_num_heads must divide model_dim.")

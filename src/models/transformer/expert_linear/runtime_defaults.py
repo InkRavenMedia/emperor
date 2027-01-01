@@ -15,6 +15,7 @@ from models._recurrent_compression import (
     bind_sequence_options,
     sequence_options_from_config,
 )
+from models.transformer._attention import resolve_attention_options
 from models.transformer._gate_defaults import resolve_gate_assignments
 
 from . import config
@@ -428,16 +429,14 @@ def resolve_transformer_path_options(
     values: MutableMapping[str, Any],
     defaults: TransformerPathOptions,
 ) -> TransformerPathOptions:
-    encoder_attention = values.pop(
-        "encoder_attention_options", defaults.encoder_attention_options
-    )
-    decoder_self_attention = values.pop(
-        "decoder_self_attention_options",
-        defaults.decoder_self_attention_options,
-    )
-    decoder_cross_attention = values.pop(
-        "decoder_cross_attention_options",
-        defaults.decoder_cross_attention_options,
+    encoder_attention, decoder_self_attention, decoder_cross_attention = (
+        resolve_attention_options(
+            values,
+            _ATTENTION_FIELD_MAP,
+            defaults.encoder_attention_options,
+            defaults.decoder_self_attention_options,
+            defaults.decoder_cross_attention_options,
+        )
     )
     encoder_feed_forward = values.pop(
         "encoder_feed_forward_options",
@@ -448,37 +447,7 @@ def resolve_transformer_path_options(
         defaults.decoder_feed_forward_options,
     )
 
-    attention_updates = _pop_updates(values, "attn_", _ATTENTION_FIELD_MAP)
     feed_forward_updates = _pop_updates(values, "ff_", _FEED_FORWARD_FIELD_MAP)
-    cross_attention_updates = {
-        key: value
-        for key, value in attention_updates.items()
-        if not key.startswith("source_memory_") and key != "window_radius"
-    }
-    encoder_attention = _apply_path_updates(
-        encoder_attention,
-        attention_updates
-        | _source_memory.scoped_source_memory_updates(
-            _pop_updates(values, "encoder_attn_", _ATTENTION_FIELD_MAP)
-        ),
-        field_map=_ATTENTION_FIELD_MAP,
-    )
-    decoder_self_attention = _apply_path_updates(
-        decoder_self_attention,
-        attention_updates
-        | _source_memory.scoped_source_memory_updates(
-            _pop_updates(values, "decoder_self_attn_", _ATTENTION_FIELD_MAP)
-        ),
-        field_map=_ATTENTION_FIELD_MAP,
-    )
-    decoder_cross_attention = _apply_path_updates(
-        decoder_cross_attention,
-        cross_attention_updates
-        | _source_memory.scoped_source_memory_updates(
-            _pop_updates(values, "decoder_cross_attn_", _ATTENTION_FIELD_MAP)
-        ),
-        field_map=_ATTENTION_FIELD_MAP,
-    )
     encoder_feed_forward = _apply_path_updates(
         encoder_feed_forward,
         feed_forward_updates

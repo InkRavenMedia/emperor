@@ -23,7 +23,7 @@ def test_inspection_offers_typed_options_only_for_supported_paths(name):
     choices = A.AttentionVariants
     switches = {"ATTN_ENABLED_FLAG"}
     if name.startswith("transformer/"):
-        switches = set()
+        switches = {"ENCODER_ATTN_ENABLED_FLAG", "DECODER_SELF_ATTN_ENABLED_FLAG"}
         paths = {
             "ENCODER_ATTN": get_args(choices.Bidirectional),
             "DECODER_SELF_ATTN": get_args(choices.Causal),

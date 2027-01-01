@@ -133,6 +133,9 @@ def disabled_self_attention(
     )
 
 
+_TRANSLATION_SELF_PATHS = ("ENCODER_ATTN", "DECODER_SELF_ATTN")
+
+
 PATH_FIELDS = {
     "option" if name == "attention_option" else name: (name,)
     for name in SELECTION_FIELDS
@@ -140,11 +143,14 @@ PATH_FIELDS = {
 
 
 def path_defaults(config: ModuleType, prefix: str) -> dict[str, Any]:
-    return {
+    defaults = {
         name: getattr(config, f"{prefix}_{key.upper()}")
         for key, (name,) in PATH_FIELDS.items()
         if prefix != "DECODER_CROSS_ATTN" or key != "window_radius"
     }
+    if prefix in _TRANSLATION_SELF_PATHS:
+        defaults["enabled_flag"] = getattr(config, f"{prefix}_ENABLED_FLAG")
+    return defaults
 
 
 def attention_defaults(config: ModuleType) -> dict[str, Any]:
@@ -163,7 +169,7 @@ def _declare_path(
     annotations = namespace["__annotations__"]
     objects = namespace.setdefault("_CONFIG_OBJECT_TYPES", {})
     section = Section((title, "Attention mechanism"))
-    if selector == "ATTENTION_OPTION":
+    if selector == "ATTENTION_OPTION" or prefix in _TRANSLATION_SELF_PATHS:
         key = f"{prefix}_ENABLED_FLAG"
         namespace.setdefault(key, True)
         annotations[key] = Annotated[bool, section]

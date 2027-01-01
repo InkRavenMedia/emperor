@@ -463,6 +463,7 @@ def test_invalid_learning_settings_use_run_error_contract(invalid):
     [
         ("bert/linear", "attn_enabled_flag"),
         ("vit/linear", "attn_enabled_flag"),
+        ("transformer/linear", "encoder_attn_enabled_flag"),
     ],
 )
 def test_only_the_encoder_self_switch_is_regional(name, flag):
@@ -481,6 +482,18 @@ def test_only_the_encoder_self_switch_is_regional(name, flag):
     grid = cfg.encoder_config
     layer = selected(grid, (1, 1, 1)).layer_config.layer_model_config
     assert isinstance(layer.attention_config, DisabledSelfAttentionConfig)
+    if name.startswith("transformer/"):
+        with pytest.raises(
+            RuntimeDefaultsError, match="decoder_self_attn_enabled_flag"
+        ):
+            package.runtime_defaults_spec.parse_overrides(
+                {
+                    "cluster_regions": {
+                        "models": {"bad": {"decoder_self_attn_enabled_flag": False}},
+                        "core": "bad",
+                    }
+                }
+            )
 
 
 def test_regional_self_switch_keeps_source_memory_and_adaptive_router_guards():

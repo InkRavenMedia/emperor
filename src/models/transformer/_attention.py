@@ -1,6 +1,7 @@
 """Translation attention defaults shared by dense and expert packages."""
 
-from typing import Any, Final, Literal, Protocol, cast, overload
+from collections.abc import MutableMapping
+from typing import Any, Final, Literal, Protocol, TypeVar, cast, overload
 
 import torch
 
@@ -14,12 +15,103 @@ from emperor.attention import (
 )
 from emperor.config import ConfigBase
 from emperor.experts import SparseTopKMixtureOfExpertsConfig
-from models._attention_options import AttentionPathOptions, Variant
+from models._attention_options import (
+    AttentionPathOptions,
+    Variant,
+    reject_disabled_attention_grouping,
+)
 from models._attention_selection import (
     attention_family,
     select_attention,
     select_cross_attention,
 )
+from models._attention_settings import replace_option_paths
+from models._attention_source_memory import scoped_source_memory_updates
+from models._flat_updates import pop_prefixed_updates
+from models.transformer._submodule import PathSettings
+
+_Path = TypeVar("_Path", bound=AttentionPathOptions)
+
+
+def resolve_attention_options(
+    values: MutableMapping[str, Any],
+    field_map: dict[str, tuple[str, ...]],
+    encoder: _Path,
+    decoder_self: _Path,
+    decoder_cross: _Path,
+) -> tuple[_Path, _Path, _Path]:
+    """Apply shared options to live paths and retain explicit scoped conflicts."""
+    shared = pop_prefixed_updates(values, "attn_", field_map)
+    encoder = values.pop("encoder_attention_options", encoder)
+    decoder_self = values.pop("decoder_self_attention_options", decoder_self)
+    decoder_cross = values.pop("decoder_cross_attention_options", decoder_cross)
+    encoder_enabled = values.pop("encoder_attn_enabled_flag", encoder.enabled_flag)
+    decoder_enabled = values.pop(
+        "decoder_self_attn_enabled_flag", decoder_self.enabled_flag
+    )
+
+    def resolve(path: _Path, prefix: str, enabled: bool | None = None) -> _Path:
+        updates = shared
+        if prefix == "decoder_cross_attn_":
+            updates = {
+                key: value
+                for key, value in shared.items()
+                if not key.startswith("source_memory_") and key != "window_radius"
+            }
+        elif not enabled:
+            reject_disabled_attention_grouping(
+                values, prefix, f"{prefix}adaptive_", f"{prefix}expert_adaptive_"
+            )
+            # Stack dimensions can also supply residual defaults. Templates belong
+            # to the live paths. Only a live self path can consume source memory.
+            updates = {
+                key: value
+                for key, value in shared.items()
+                if field_map[key][0] == "stack_options"
+                or (
+                    key.startswith("source_memory_")
+                    and not (encoder_enabled or decoder_enabled)
+                )
+            }
+        scoped = scoped_source_memory_updates(
+            pop_prefixed_updates(values, prefix, field_map)
+        )
+        paths = {field_map[key]: value for key, value in (updates | scoped).items()}
+        if prefix != "decoder_cross_attn_":
+            paths[("enabled_flag",)] = enabled
+        return replace_option_paths(path, paths)
+
+    return (
+        resolve(encoder, "encoder_attn_", encoder_enabled),
+        resolve(decoder_self, "decoder_self_attn_", decoder_enabled),
+        resolve(decoder_cross, "decoder_cross_attn_"),
+    )
+
+
+class _AttentionControls(PathSettings[object, object], Protocol):
+    enabled_flag: Final[object]
+
+
+def attention_enabled(name: str, options: _AttentionControls) -> bool:
+    if not isinstance(options.enabled_flag, bool):
+        raise TypeError(f"{name}_enabled_flag must be a bool.")
+    if options.enabled_flag:
+        return True
+    if name == "decoder_cross_attn":
+        raise ValueError("Decoder cross-attention cannot be disabled.")
+    layer = options.layer_controller_options
+    recurrent = options.recurrent_controller_options
+    for key, active in (
+        ("stack_gate_flag", layer.stack_gate_flag),
+        ("stack_halting_flag", layer.stack_halting_flag),
+        ("memory_flag", options.dynamic_memory_options.memory_flag),
+        ("recurrent_flag", recurrent.recurrent_flag),
+        ("recurrent_stack_gate_flag", recurrent.recurrent_stack_gate_flag),
+        ("recurrent_stack_halting_flag", recurrent.recurrent_stack_halting_flag),
+    ):
+        if active:
+            raise ValueError(f"{name}_{key} requires enabled attention.")
+    return False
 
 
 class _Runtime(Protocol):

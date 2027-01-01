@@ -315,6 +315,13 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
         "Build self-attention or the selected token mixer. Disable it to keep only "
         "the feedforward sublayer inside each Transformer layer."
     ),
+    "ENCODER_ATTN_ENABLED_FLAG": (
+        "Build encoder self-attention or its token mixer. The encoder feedforward sublayer stays active."
+    ),
+    "DECODER_SELF_ATTN_ENABLED_FLAG": (
+        "Build decoder self-attention or its token mixer. Cross-attention and the "
+        "causal feedforward sublayer stay active."
+    ),
     "ATTENTION_OPTION": (
         "Choose the attention or token mixer at model construction. "
         "Leave blank to keep the package default or supply a typed variant configuration."

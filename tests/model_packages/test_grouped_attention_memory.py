@@ -94,28 +94,24 @@ def execute(model, package_name):
     return run_model(model, package_name)
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        name
-        for name in PACKAGES
-        if "adaptive" in name and not name.startswith("transformer/")
-    ],
-)
+@pytest.mark.parametrize("name", [name for name in PACKAGES if "adaptive" in name])
 def test_disabled_self_path_rejects_dedicated_grouping(name):
     from emperor.augmentations.adaptive_parameters import (
         AdaptiveParameterGroupingScopeOptions,
         AdaptiveParameterInputOrderOptions,
     )
 
+    translation = name.startswith("transformer/")
+    path = "encoder_attn_" if translation else "attn_"
+    prefix = f"{path}adaptive_" if translation else path
     settings = {
         "attn_source_memory_flag": False,
-        "attn_enabled_flag": False,
-        "attn_grouping_scope": AdaptiveParameterGroupingScopeOptions.SEQUENCE,
-        "attn_grouping_method": MeanGroupingConfig,
-        "attn_grouping_input_order": AdaptiveParameterInputOrderOptions.SEQUENCE_FIRST,
-        "attn_grouping_sequence_length": 4,
-        "attn_chunk_size": 2,
+        f"{path}enabled_flag": False,
+        f"{prefix}grouping_scope": AdaptiveParameterGroupingScopeOptions.SEQUENCE,
+        f"{prefix}grouping_method": MeanGroupingConfig,
+        f"{prefix}grouping_input_order": AdaptiveParameterInputOrderOptions.SEQUENCE_FIRST,
+        f"{prefix}grouping_sequence_length": 4,
+        f"{prefix}chunk_size": 2,
     }
     with pytest.raises(ValueError, match="grouping_scope requires enabled attention"):
         build_config(name, settings)
