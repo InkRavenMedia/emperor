@@ -596,17 +596,34 @@ class AttentionMonitorLifecycleTests(unittest.TestCase):
         )
 
 
-def test_self_opt_out_monitors_see_only_ffn_samplers():
+def test_self_opt_out_monitors_see_only_live_cross_attention_and_ffn_samplers():
     from emperor.sampler import SamplerMonitorCallback
+    from model_runtime.inspection.model_graph import inspect_model_graph
     from models.catalog import model_package
     from tests.model_packages.test_attention_source_memory import configuration
+    from tests.model_packages.test_attention_translation import _model
+
+    translator = _model(
+        "transformer/linear",
+        encoder_attn_enabled_flag=False,
+        decoder_self_attn_enabled_flag=False,
+    )
+    attention = AttentionMonitorCallback()
+    attention.on_fit_start(None, translator)
+    try:
+        (name,) = attention._entropy_history
+        assert "cross_attention_layer" in name
+        graph = inspect_model_graph(translator)
+        assert any("cross_attention_layer" in node.path for node in graph.nodes)
+        assert not any("self_attention_layer" in node.path for node in graph.nodes)
+    finally:
+        attention.on_fit_end(None, translator)
 
     package = "vit/expert_linear"
     config = configuration(
         package, attn_enabled_flag=False, attn_source_memory_flag=False
     )
     model = model_package(package).build_model(config).eval()
-    attention = AttentionMonitorCallback()
     sampler = SamplerMonitorCallback()
     attention.on_fit_start(None, model)
     sampler.on_fit_start(None, model)

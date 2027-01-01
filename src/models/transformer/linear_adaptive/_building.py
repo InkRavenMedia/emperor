@@ -15,6 +15,7 @@ from emperor.layers import (
     NormalizationOptions,
 )
 from emperor.transformer import (
+    DisabledSelfAttentionConfig,
     FeedForwardConfig,
     TransformerDecoderBlockLayerConfig,
     TransformerDecoderLayerConfig,
@@ -23,6 +24,7 @@ from emperor.transformer import (
 )
 from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion
+from models._attention_options import disabled_self_attention
 from models._residual_stack import residual_source_from_settings
 from models.transformer._adaptive_augmentation import AdaptiveAugmentationFactory
 from models.transformer._attention import translation_attention
@@ -130,7 +132,7 @@ def _attention_config(
     source_length: int,
     causal: bool,
     independent: Literal[False] = False,
-) -> AttentionVariants.SelfProcessing: ...
+) -> AttentionVariants.SelfProcessing | DisabledSelfAttentionConfig: ...
 
 
 @overload
@@ -155,7 +157,15 @@ def _attention_config(
     source_length: int,
     causal: bool,
     independent: bool = False,
-) -> AttentionVariants.SelfProcessing | AttentionVariants.Cross:
+) -> (
+    AttentionVariants.SelfProcessing
+    | DisabledSelfAttentionConfig
+    | AttentionVariants.Cross
+):
+    if not independent:
+        disabled = disabled_self_attention(options, causal=causal)
+        if disabled is not None:
+            return disabled
     if options.source_memory_flag and independent:
         raise ValueError(
             "Source memory is supported only for self-attention, not decoder cross-attention."
