@@ -428,3 +428,287 @@ def test_fully_excluded_self_edges_cannot_bypass_cross_query_isolation(
     bias = torch.full(mask.shape, -0.5)
     valid, _ = layer(target, source, attention_mask=bias)
     assert valid.isfinite().all()
+
+
+def _disabled(*, batch_first=True, causal=False):
+    from emperor.transformer import DisabledSelfAttentionConfig
+
+    return DisabledSelfAttentionConfig(
+        batch_first_flag=batch_first, causal_attention_mask_flag=causal
+    )
+
+
+@pytest.mark.parametrize("role", ["encoder", "decoder", "cross"])
+@pytest.mark.parametrize("position", ["BEFORE", "AFTER", "DISABLED"])
+@pytest.mark.parametrize("residual", [True, False])
+@pytest.mark.parametrize("swiglu", [True, False])
+def test_disabled_self_runs_only_retained_sublayers(role, position, residual, swiglu):
+    from emperor.layers import LayerNormPositionOptions
+    from emperor.transformer import (
+        SwiGLUFeedForwardConfig,
+        TransformerDecoderLayerState,
+        TransformerEncoderLayerState,
+    )
+
+    torch.manual_seed(361)
+    cross = (
+        _attention("IndependentAttentionConfig", length=5) if role == "cross" else None
+    )
+    if role == "encoder":
+        cfg = encoder_config(grouped_feed_forward=False)
+        cfg.attention_config = _disabled()
+    else:
+        cfg = decoder_config(cross_attention_config=cross)
+        cfg.self_attention_config = _disabled(causal=True)
+    cfg.layer_norm_position = LayerNormPositionOptions[position]
+    cfg.dropout_probability = 0.3
+    if residual:
+        cfg.residual_config = AdditiveResidualConfig()
+    if swiglu:
+        cfg.feed_forward_config = SwiGLUFeedForwardConfig(hidden_dim=7)
+    layer = cfg.build().train()
+    assert layer.self_attention_layer is None and layer.self_attention_model is None
+    assert all("self_attention" not in name for name, _ in layer.named_modules())
+    assert all("self_attention" not in key for key in layer.state_dict())
+    x = torch.randn(2, 3, 4, requires_grad=True)
+    memory = torch.randn(2, 5, 4, requires_grad=True)
+    source_padding = torch.tensor([[False] * 5, [False] * 4 + [True]])
+    target_padding = torch.tensor([[False] * 3, [False, True, False]])
+    pair_mask = torch.zeros(3, 5, dtype=torch.bool)
+    pair_mask[:, 1] = True
+    if role == "encoder":
+        state = TransformerEncoderLayerState(hidden=x, key_padding_mask=target_padding)
+        inputs = dict(source_key_padding_mask=target_padding)
+    else:
+        state = TransformerDecoderLayerState(
+            hidden=x,
+            target_key_padding_mask=target_padding,
+            encoder_output=memory,
+            encoder_padding_mask=source_padding,
+            cross_attention_mask=pair_mask,
+        )
+        inputs = dict(key_padding_mask=target_padding)
+        if cross is not None:
+            inputs.update(
+                encoder_output=memory,
+                encoder_padding_mask=source_padding,
+                encoder_attention_mask=pair_mask,
+            )
+    rng = torch.random.get_rng_state()
+    output, loss = layer(x, **inputs)
+    after = torch.random.get_rng_state()
+    torch.random.set_rng_state(rng)
+    if cross is not None:
+        state = layer.cross_attention_layer(state)
+    expected = layer.feed_forward_layer(state)
+    torch.testing.assert_close(output, expected.hidden, atol=0, rtol=0)
+    torch.testing.assert_close(loss, expected.loss)
+    assert torch.equal(after, torch.random.get_rng_state())
+    assert output.isfinite().all() and loss.ndim == 0 and loss.isfinite()
+    sources = (x, memory) if cross is not None else (x,)
+    gradients = torch.autograd.grad(
+        (output * torch.randn_like(output)).sum() + loss,
+        (*sources, *layer.parameters()),
+    )
+    assert all(gradient.isfinite().all() for gradient in gradients)
+    if cross is not None:
+        assert (
+            gradients[1].count_nonzero()
+            and not gradients[1][source_padding].count_nonzero()
+        )
+        assert not gradients[1][:, 1].count_nonzero()
+
+
+def test_explicit_partial_override_and_strict_state_round_trip():
+    from emperor.transformer import TransformerEncoderLayerConfig
+
+    cfg = encoder_config(grouped_feed_forward=False)
+    partial = TransformerEncoderLayerConfig(attention_config=_disabled())
+    off = cfg.build(partial)
+    assert isinstance(cfg.attention_config, attention.SelfAttentionConfig)
+    restored = off.cfg.build(TransformerEncoderLayerConfig(dropout_probability=0.1))
+    assert restored.self_attention_layer is None
+    restored.load_state_dict(off.state_dict(), strict=True)
+    x = torch.randn(2, 3, 4)
+    torch.testing.assert_close(restored.eval()(x), off(x))
+    torch.manual_seed(23)
+    default = cfg.build()
+    torch.manual_seed(23)
+    enabled = restored.cfg.build(cfg)
+    torch.testing.assert_close(
+        default.state_dict(), enabled.state_dict(), rtol=0, atol=0
+    )
+    default.load_state_dict(enabled.state_dict(), strict=True)
+    for source, target in [(off, enabled), (enabled, off)]:
+        with pytest.raises(RuntimeError, match="self_attention"):
+            target.load_state_dict(source.state_dict(), strict=True)
+
+
+@pytest.mark.parametrize("bad_flag", ["batch_first_flag", "causal_attention_mask_flag"])
+def test_disabled_self_requires_explicit_boolean_flags(bad_flag):
+    cfg = decoder_config()
+    cfg.self_attention_config = replace(_disabled(), **{bad_flag: 1})
+    with pytest.raises(TypeError, match=bad_flag):
+        cfg.build()
+
+
+def test_disabled_self_is_neither_a_mechanism_nor_a_cross_option():
+    disabled = _disabled()
+    assert not isinstance(disabled, attention.AttentionVariants.SelfProcessing)
+    with pytest.raises(NotImplementedError):
+        disabled.build()
+    with pytest.raises(TypeError, match="cross_attention_config"):
+        decoder_config(cross_attention_config=disabled).build()
+    with pytest.raises(ValueError, match="self_attention_config"):
+        replace(decoder_config(), self_attention_config=None).build()
+
+
+@pytest.mark.parametrize("batch_first", [False, True])
+def test_disabled_self_preflights_masks_before_siblings(batch_first):
+    cross = _attention("IndependentAttentionConfig", length=5)
+    cross.batch_first_flag = batch_first
+    cfg = decoder_config(cross_attention_config=cross)
+    cfg.self_attention_config = _disabled(batch_first=batch_first, causal=True)
+    cfg.dropout_probability = 0.25
+    layer = cfg.build().train()
+    target, memory = torch.randn(2, 3, 4), torch.randn(2, 5, 4)
+    if not batch_first:
+        target, memory = target.transpose(0, 1), memory.transpose(0, 1)
+    padding = torch.zeros(2, 3)
+    invalid = (
+        (target, dict(attention_mask=torch.zeros(3, 3)), "self-attention"),
+        (target, dict(key_padding_mask=padding.T), "shape"),
+        (target, dict(key_padding_mask=padding.long()), "Boolean"),
+        (target, dict(key_padding_mask=padding - 1), "0/-inf"),
+        (target, dict(key_padding_mask=padding.to("meta")), "device"),
+        (target.long(), {}, "floating"),
+        (target[None], {}, "rank"),
+        (torch.tensor(0.0), {}, "rank"),
+    )
+    before = torch.random.get_rng_state()
+    for tokens, kwargs, message in invalid:
+        with pytest.raises((ValueError, RuntimeError, TypeError), match=message):
+            layer(tokens, memory, **kwargs)
+    for source, message in [
+        (torch.tensor(0.0), "rank"),
+        (memory.double(), "dtypes"),
+        (memory.to("meta"), "devices"),
+        (memory.long(), "floating"),
+    ]:
+        with pytest.raises((ValueError, RuntimeError, TypeError), match=message):
+            layer(target, source)
+    assert torch.equal(torch.random.get_rng_state(), before)
+    padding[0, 1] = -torch.inf
+    assert layer(target, memory, key_padding_mask=padding)[0].isfinite().all()
+
+
+@pytest.mark.parametrize(
+    "coupling", ["capacity", "branch", "nested_capacity", "nested_branch"]
+)
+@pytest.mark.parametrize("role", ["encoder", "decoder", "cross"])
+def test_disabled_causal_self_rejects_row_coupling_before_initialization(
+    role, coupling
+):
+    from tests.support.attention import make_mixture_of_experts_model_config
+    from tests.unit.test_attention_sparse_isolation import (
+        configure_coupling,
+        sparse_config,
+    )
+
+    sparse = sparse_config()
+    configure_coupling(sparse, coupling)
+    if role == "encoder":
+        cfg = encoder_config(grouped_feed_forward=False)
+        cfg.attention_config = _disabled(causal=True)
+    else:
+        cfg = decoder_config(cross_attention_config=sparse if role == "cross" else None)
+        cfg.self_attention_config = _disabled(causal=True)
+    if role != "cross":
+        model = make_mixture_of_experts_model_config(4, 4)
+        model.stack_config.layer_config.layer_model_config = sparse.experts_config
+        cfg.feed_forward_config.stack_config = model
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="independent token routing"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())
+
+
+def test_disabled_self_keeps_noncausal_grouping_guards():
+    cfg = replace(encoder_config(), attention_config=_disabled())
+    layer = cfg.build()
+    x = torch.randn(2, 4, 4)
+    assert layer(x)[0].shape == x.shape
+    with pytest.raises(ValueError, match="all-valid"):
+        layer(x, source_key_padding_mask=torch.ones(2, 4, dtype=torch.bool))
+    with pytest.raises(ValueError, match="grouping"):
+        replace(cfg, attention_config=_disabled(causal=True)).build()
+
+
+def test_disabled_self_counts_each_live_router_loss_once():
+    from tests.support.attention import make_mixture_of_experts_model_config
+    from tests.unit.test_attention_sparse_isolation import sparse_config
+
+    cross = sparse_config()
+    cross.experts_config.sampler_config.zero_centred_loss_weight = 0.1
+    cfg = decoder_config(cross_attention_config=cross)
+    cfg.self_attention_config = _disabled(causal=True)
+    mixture = make_mixture_of_experts_model_config(4, 4, num_layers=1)
+    leaf = mixture.stack_config.layer_config.layer_model_config
+    leaf.sampler_config.zero_centred_loss_weight = 0.1
+    cfg.feed_forward_config.stack_config = mixture
+    torch.manual_seed(321)
+    layer = cfg.build().eval()
+    observed = []
+
+    def capture(module, args, outputs):
+        observed.append(outputs[-1])
+
+    with (
+        layer.cross_attention_model.register_forward_hook(capture),
+        layer.feed_forward_model.register_forward_hook(capture),
+    ):
+        output, loss = layer(torch.randn(2, 3, 4), torch.randn(2, 5, 4))
+    assert output.isfinite().all() and loss.ndim == 0
+    assert len(observed) == 2 and all(value > 0 for value in observed)
+    torch.testing.assert_close(loss, sum(observed))
+    gradients = torch.autograd.grad(loss, observed)
+    assert all(gradient.item() == 1 for gradient in gradients)
+
+
+def test_disabled_self_keeps_cross_mask_restrictions_and_causal_prefix():
+    from tests.unit.test_expert_soft_moe import feed_forward_config
+
+    cross = _attention("IndependentAttentionConfig", length=5, causal=True)
+    cfg = decoder_config(cross_attention_config=cross)
+    cfg.self_attention_config = _disabled(causal=False)
+    cfg.feed_forward_config = feed_forward_config(4)
+    layer = cfg.build()
+    assert layer.feed_forward_layer.causal_prefix_flag
+    target, memory = torch.randn(2, 3, 4), torch.randn(2, 5, 4)
+    with pytest.raises(ValueError, match="Soft MoE.*pairwise"):
+        layer(target, memory, encoder_attention_mask=torch.zeros(3, 5))
+    with pytest.raises(ValueError, match="rank-three"):
+        layer(target[0], memory[0])
+
+
+@pytest.mark.parametrize("role", ["residual", "expert"])
+def test_disabled_causal_self_rejects_nested_grouping(role):
+    from emperor.layers import ActivationOptions, WeightedResidualConfig
+    from tests.support.attention import make_mixture_of_experts_model_config
+    from tests.unit.test_transformer_adaptive_grouping import grouped_feed_forward_stack
+
+    cfg = replace(decoder_config(), self_attention_config=_disabled(causal=True))
+    if role == "residual":
+        cfg.residual_config = WeightedResidualConfig(
+            coefficient_activation=ActivationOptions.SIGMOID,
+            model_config=grouped_feed_forward_stack(),
+        )
+    else:
+        mixture = make_mixture_of_experts_model_config(4, 4)
+        leaf = mixture.stack_config.layer_config.layer_model_config
+        leaf.expert_model_config = grouped_feed_forward_stack()
+        cfg.feed_forward_config.stack_config = mixture
+    before = torch.random.get_rng_state()
+    with pytest.raises(ValueError, match="grouping"):
+        cfg.build()
+    assert torch.equal(before, torch.random.get_rng_state())

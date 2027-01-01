@@ -396,3 +396,64 @@ def test_wrong_expansion_template_fails_before_initializing_encoder():
     with pytest.raises(TypeError, match="sequence_expansion_config"):
         cfg.build()
     assert torch.equal(before, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize("batch_first", [False, True])
+def test_disabled_self_transformer_keeps_cross_and_final_norms(batch_first):
+    from emperor.transformer import DisabledSelfAttentionConfig
+
+    torch.manual_seed(814)
+    cfg = paired_stacks(batch_first, batch_first, batch_first)
+    encoder = cfg.encoder_stack_config.layer_config.layer_model_config
+    decoder = cfg.decoder_stack_config.layer_config.layer_model_config
+    encoder.attention_config = DisabledSelfAttentionConfig(batch_first, False)
+    decoder.self_attention_config = DisabledSelfAttentionConfig(batch_first, True)
+    model = cfg.build().eval()
+    source = torch.randn(2, 5, 8)
+    target = torch.randn(2, 3, 8)
+    if not batch_first:
+        source, target = source.transpose(0, 1), target.transpose(0, 1)
+    output, loss = model(source, target)
+    assert model.encoder_layer_norm is not None and model.decoder_layer_norm is not None
+    assert output.shape == target.shape and loss.ndim == 0
+    assert not torch.allclose(model(-source, target)[0], output)
+    with model.encoder_model.register_forward_pre_hook(
+        lambda *_: pytest.fail("self masks must reject before running the encoder")
+    ):
+        for name in ("source_attention_mask", "target_attention_mask"):
+            with pytest.raises(ValueError, match="self-attention"):
+                model(source, target, **{name: torch.zeros(3, 3)})
+    encoder.attention_config.batch_first_flag = not batch_first
+    with pytest.raises(ValueError, match="batch_first"):
+        cfg.build()
+
+
+@pytest.mark.parametrize("batch_first", [False, True])
+@pytest.mark.parametrize("causal", [True, False])
+def test_recurrent_layout_discovers_disabled_self(batch_first, causal):
+    from emperor._validation import RecurrentSequenceLayout
+    from emperor.transformer import DisabledSelfAttentionConfig
+
+    stack = decoder_stack(num_layers=1, include_cross_attention=False)
+    layer = stack.layer_config.layer_model_config
+    layer.self_attention_config = DisabledSelfAttentionConfig(batch_first, causal)
+    recurrent_stack = recurrent(stack).build().eval()
+    hidden = torch.randn(2, 3, 8)
+    if not batch_first:
+        hidden = hidden.transpose(0, 1)
+    assert RecurrentSequenceLayout.block_layout(recurrent_stack, hidden) == (
+        batch_first,
+        causal,
+    )
+
+
+def test_disabled_self_does_not_relax_sequence_expansion():
+    from emperor.transformer import DisabledSelfAttentionConfig
+
+    stack = encoder_stack(4, num_layers=1)
+    stack.layer_config.sequence_expansion_config = expansion_config(max_new_tokens=1)
+    stack.layer_config.layer_model_config.attention_config = (
+        DisabledSelfAttentionConfig(True, False)
+    )
+    with pytest.raises(ValueError, match="SequenceExpansion requires"):
+        stack.build()

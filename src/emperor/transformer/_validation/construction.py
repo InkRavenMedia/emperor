@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING, cast
 
+from emperor._validation import AdaptiveGroupingTraversal, ConfigurationVisit
 from emperor.attention import (
     LinearAttentionConfig,
     MultiHeadAttentionConfig,
@@ -12,9 +13,11 @@ from emperor.config import ConfigBase
 from emperor.transformer._config import (
     DecoderCrossAttentionConfig,
     DecoderSelfAttentionConfig,
+    DisabledSelfAttentionConfig,
     TransformerEncoderLayerConfig,
 )
 from emperor.transformer._feed_forward.validation import FeedForwardValidator
+from emperor.transformer._topology import TransformerLayout
 from emperor.transformer._validation.inputs import TransformerInputValidator
 from emperor.transformer._validation.topology import TransformerTopologyValidator
 
@@ -91,6 +94,10 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
                 f"{name} must be a supported self-attention or token mixer configuration, got "
                 f"{type(config).__name__}."
             )
+        if isinstance(config, DisabledSelfAttentionConfig):
+            cls.validate_required_fields(config)
+            cls.validate_field_types(config)
+            return
         cls.validate_aligned_positions(config)
         if config.embedding_dim != width:
             raise ValueError(
@@ -199,22 +206,53 @@ class TransformerValidator(TransformerTopologyValidator, TransformerInputValidat
         cfg: "TransformerDecoderLayerConfig | TransformerEncoderLayerConfig",
         uses_soft_moe: bool,
     ) -> None:
-        if uses_soft_moe:
-            if isinstance(cfg, TransformerEncoderLayerConfig):
-                attention = cast("DecoderSelfAttentionConfig", cfg.attention_config)
-                cross = None
-            else:
-                attention = cast(
-                    "DecoderSelfAttentionConfig", cfg.self_attention_config
-                )
-                cross = cfg.cross_attention_config
-            if attention.batch_first_flag is None or (
-                cross is not None and cross.batch_first_flag is None
-            ):
-                raise ValueError(
-                    "Soft MoE requires explicit batch_first_flag on attention."
-                )
+        if isinstance(cfg, TransformerEncoderLayerConfig):
+            attention = cfg.attention_config
+            cross = None
+        else:
+            attention = cfg.self_attention_config
+            cross = cfg.cross_attention_config
+        assert attention is not None
+        if uses_soft_moe and (
+            attention.batch_first_flag is None
+            or (cross is not None and cross.batch_first_flag is None)
+        ):
+            raise ValueError(
+                "Soft MoE requires explicit batch_first_flag on attention."
+            )
+        if isinstance(
+            attention, DisabledSelfAttentionConfig
+        ) and TransformerLayout.requires_causal_prefix(cfg):
+            cls.validate_causal_consumers(cfg)
 
         cls._validate_residual_history_bridge(
             cfg.residual_config, owner_name=type(cfg).__name__
         )
+
+    @staticmethod
+    def validate_causal_consumers(
+        cfg: "TransformerDecoderLayerConfig | TransformerEncoderLayerConfig",
+    ) -> None:
+        from emperor.experts import SparseTopKMixtureOfExpertsConfig
+        from emperor.sampler import SamplerConfig
+
+        for name in ("feed_forward_config", "residual_config"):
+            child = getattr(cfg, name)
+            grouping = AdaptiveGroupingTraversal(child, root=name).first_path()
+            if grouping is not None:
+                raise ValueError(
+                    f"Causal prefixes cannot share adaptive grouping context at {grouping}."
+                )
+            for visit in ConfigurationVisit.walk(child, name):
+                config = visit.config
+                if isinstance(config, SamplerConfig) and config.couples_rows:
+                    raise ValueError(
+                        f"Causal prefixes require independent token routing at {visit.path}."
+                    )
+                if (
+                    isinstance(config, SparseTopKMixtureOfExpertsConfig)
+                    and config.capacity_factor
+                ):
+                    raise ValueError(
+                        f"Causal prefixes require independent token routing with capacity_factor=0 at {visit.path}."
+                    )

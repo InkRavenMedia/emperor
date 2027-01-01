@@ -1,3 +1,4 @@
+from copy import copy
 from typing import TYPE_CHECKING, cast
 
 from torch import Tensor
@@ -5,16 +6,19 @@ from torch import Tensor
 from emperor.attention import AttentionLayerState
 from emperor.layers import LayerState
 from emperor.nn import Module
-from emperor.transformer._config import TransformerEncoderLayerConfig
+from emperor.transformer._config import (
+    DisabledSelfAttentionConfig,
+    TransformerEncoderLayerConfig,
+)
 from emperor.transformer._construction import TransformerConstructionMixin
 from emperor.transformer._layers.sublayers import (
     FeedForwardLayer,
     TransformerSublayer,
 )
 from emperor.transformer._state import TransformerEncoderLayerState
+from emperor.transformer._topology import TransformerLayout
 
 if TYPE_CHECKING:
-    from emperor.transformer._config import DecoderSelfAttentionConfig
     from emperor.transformer.sequence_expansion import SequenceExpansionRecord
 
 
@@ -53,15 +57,19 @@ class TransformerEncoderLayer(TransformerConstructionMixin, Module):
         self.dropout_probability = cast(float, self.cfg.dropout_probability)
         self.residual_config = self.cfg.residual_config
         self.grouping = self._resolve_grouping(self.cfg)
-        attention_config = cast("DecoderSelfAttentionConfig", self.cfg.attention_config)
-
-        self.self_attention_layer = _EncoderSelfAttentionLayer(
-            TransformerSublayer.build_config(
-                embedding_dim=self.embedding_dim,
-                owner_config=self.cfg,
-                model_config=attention_config,
+        attention_config = self.cfg.attention_config
+        assert attention_config is not None
+        if isinstance(attention_config, DisabledSelfAttentionConfig):
+            self.sequence_layout_config = copy(attention_config)
+            self.self_attention_layer = None
+        else:
+            self.self_attention_layer = _EncoderSelfAttentionLayer(
+                TransformerSublayer.build_config(
+                    embedding_dim=self.embedding_dim,
+                    owner_config=self.cfg,
+                    model_config=attention_config,
+                )
             )
-        )
         self.feed_forward_layer = FeedForwardLayer(
             TransformerSublayer.build_config(
                 embedding_dim=self.embedding_dim,
@@ -69,13 +77,13 @@ class TransformerEncoderLayer(TransformerConstructionMixin, Module):
                 model_config=self.cfg.feed_forward_config,
             ),
             batch_first=attention_config.batch_first_flag,
-            causal_prefix_flag=getattr(
-                self.cfg.attention_config, "causal_attention_mask_flag", False
-            ),
+            causal_prefix_flag=TransformerLayout.requires_causal_prefix(self.cfg),
         )
 
     @property
-    def self_attention_model(self) -> Module:
+    def self_attention_model(self) -> Module | None:
+        if self.self_attention_layer is None:
+            return None
         return self.self_attention_layer.model
 
     @property
@@ -104,7 +112,8 @@ class TransformerEncoderLayer(TransformerConstructionMixin, Module):
             key_padding_mask=source_key_padding_mask,
             attention_mask=attention_mask,
         )
-        state = self.self_attention_layer(state)
+        if self.self_attention_layer is not None:
+            state = self.self_attention_layer(state)
         state = self.feed_forward_layer(state)
         loss = (
             state.loss
