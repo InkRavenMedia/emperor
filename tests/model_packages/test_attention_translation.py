@@ -4,7 +4,10 @@ import pytest
 import torch
 
 import emperor.attention as A
+from emperor.experts import SoftMixtureOfExpertsConfig
 from emperor.linears import LinearLayerConfig
+from emperor.transformer import TransformerDecoderLayer, TransformerEncoderLayer
+from model_runtime.inspection.schema import configuration_schema
 from model_runtime.packages.configuration import serialize_config_value
 from models.catalog import model_package
 from tests.model_packages.test_grouped_attention_memory import (
@@ -32,6 +35,187 @@ def _model(name, **options):
     )
     settings.update(options)
     return model_package(name).build_model(build_config(name, settings)).eval()
+
+
+@pytest.mark.parametrize("name", TRANSLATORS)
+@pytest.mark.parametrize(
+    "encoder,decoder", [(False, True), (True, False), (False, False)]
+)
+def test_scoped_self_attention_switches_keep_cross_and_feed_forward(
+    name, encoder, decoder
+):
+    overrides = parse_overrides(
+        name,
+        "--encoder-attn-enabled-flag",
+        str(encoder).lower(),
+        "--decoder-self-attn-enabled-flag",
+        str(decoder).lower(),
+    )
+    model = _model(
+        name,
+        **overrides,
+        encoder_attn_num_heads=2 if encoder else 3,
+        decoder_self_attn_num_heads=2 if decoder else 3,
+    )
+    (source,) = (m for m in model.modules() if isinstance(m, TransformerEncoderLayer))
+    (target,) = (m for m in model.modules() if isinstance(m, TransformerDecoderLayer))
+    for layer, enabled in ((source, encoder), (target, decoder)):
+        assert (layer.self_attention_layer is not None) is enabled
+        assert (layer.self_attention_model is not None) is enabled
+        assert (
+            any("self_attention_layer" in key for key in layer.state_dict()) is enabled
+        )
+    assert target.cross_attention_model is not None
+    logits, aux = execute(model, name)
+    assert logits.shape == (2, 3, 32) and logits.isfinite().all()
+    assert aux.ndim == 0 and aux.isfinite()
+    changed, _ = model(
+        torch.tensor([[2, 7, 3, 0], [2, 9, 10, 3]]),
+        torch.tensor([[2, 11, 3], [2, 12, 3]]),
+    )
+    assert not torch.equal(changed[0], logits[0])
+    torch.testing.assert_close(changed[1], logits[1])
+    (logits.square().mean() + aux).backward()
+    for branch in (
+        source.feed_forward_model,
+        target.feed_forward_model,
+        target.cross_attention_model,
+    ):
+        assert any(
+            p.grad is not None and p.grad.count_nonzero() for p in branch.parameters()
+        )
+
+
+@pytest.mark.parametrize("name", TRANSLATORS)
+def test_translation_self_switches_have_no_shared_or_cross_control(name):
+    package = model_package(name)
+    fields = {field.key: field for field in configuration_schema(package).fields}
+    for key in ("ENCODER_ATTN_ENABLED_FLAG", "DECODER_SELF_ATTN_ENABLED_FLAG"):
+        assert package.runtime_defaults_spec.current_value(key) is True
+        assert fields[key].value_type == "bool" and fields[key].choices == (True, False)
+    for key in ("ATTN_ENABLED_FLAG", "DECODER_CROSS_ATTN_ENABLED_FLAG"):
+        assert key not in fields
+        with pytest.raises(SystemExit):
+            parse_overrides(name, "--" + key.lower().replace("_", "-"), "false")
+    with pytest.raises(ValueError, match="decoder_cross_attn_num_heads"):
+        _model(
+            name, decoder_self_attn_enabled_flag=False, decoder_cross_attn_num_heads=3
+        )
+
+
+def test_translation_nested_switch_rejects_cross_and_non_boolean_values():
+    from dataclasses import replace
+
+    from models.transformer.linear.config_builder import TransformerLinearConfigBuilder
+    from models.transformer.linear.runtime_defaults import DEFAULT_RUNTIME
+    from models.transformer.linear.runtime_options import TransformerAttentionOptions
+
+    disabled = TransformerAttentionOptions(enabled_flag=False)
+    with pytest.raises(ValueError, match="cross"):
+        TransformerLinearConfigBuilder(
+            runtime=replace(DEFAULT_RUNTIME, decoder_cross_attention_options=disabled)
+        )
+    with pytest.raises(TypeError, match="enabled_flag"):
+        TransformerLinearConfigBuilder(
+            runtime=replace(
+                DEFAULT_RUNTIME,
+                encoder_attention_options=replace(disabled, enabled_flag=0),
+            )
+        )
+
+
+def test_shared_attention_options_only_apply_to_remaining_live_paths():
+    name = "transformer/linear"
+    model = _model(
+        name,
+        encoder_attn_enabled_flag=False,
+        attn_add_key_value_bias_flag=True,
+        attn_zero_attention_flag=True,
+        attn_source_memory_flag=True,
+        attn_source_memory_chunk_size=2,
+        attn_output_model_config=LinearLayerConfig(bias_flag=False),
+    )
+    (target,) = (m for m in model.modules() if isinstance(m, TransformerDecoderLayer))
+    assert target.self_attention_model.projector.source_memory is not None
+    assert target.cross_attention_model.cfg.add_key_value_bias_flag
+    assert target.cross_attention_model.cfg.zero_attention_flag
+    assert target.cross_attention_model.cfg.output_model_config.bias_flag is False
+    assert execute(model, name)[0].isfinite().all()
+    for active in (
+        {"encoder_attn_source_memory_flag": True},
+        {"encoder_attn_output_model_config": LinearLayerConfig(bias_flag=False)},
+        {"decoder_self_attn_enabled_flag": False, "attn_source_memory_flag": True},
+    ):
+        with pytest.raises(ValueError, match="requires enabled attention"):
+            _model(name, encoder_attn_enabled_flag=False, **active)
+
+
+@pytest.mark.parametrize(
+    "flag", ["stack_gate_flag", "stack_halting_flag", "memory_flag", "recurrent_flag"]
+)
+def test_projection_controls_require_a_live_attention_path(flag):
+    package = model_package("transformer/linear")
+    values = {"decoder_self_attn_enabled_flag": False, f"attn_{flag}": True}
+    runtime = package.bind_runtime_defaults(values)
+    if flag == "memory_flag":
+        role = "dynamic_memory_options"
+    elif flag == "recurrent_flag":
+        role = "recurrent_controller_options"
+    else:
+        role = "layer_controller_options"
+    assert getattr(getattr(runtime.decoder_cross_attention_options, role), flag)
+    assert not getattr(getattr(runtime.decoder_self_attention_options, role), flag)
+    with pytest.raises(ValueError, match=f"decoder_self_attn_{flag}"):
+        package.bind_runtime_defaults(values | {f"decoder_self_attn_{flag}": True})
+
+
+def test_expert_kv_settings_require_a_live_self_path():
+    name = "transformer/expert_linear"
+    options = dict(
+        encoder_attn_enabled_flag=False, expert_attention_use_kv_expert_models_flag=True
+    )
+    model = _model(name, **options)
+    (target,) = (m for m in model.modules() if isinstance(m, TransformerDecoderLayer))
+    assert target.self_attention_model.cfg.use_kv_expert_models_flag
+    with pytest.raises(ValueError, match="expert key/value"):
+        _model(name, **options, decoder_self_attn_enabled_flag=False)
+
+
+@pytest.mark.parametrize("name", [name for name in TRANSLATORS if "expert" in name])
+def test_decoder_soft_moe_uses_past_targets_with_only_cross_attention(name):
+    model = _model(
+        name,
+        encoder_attn_enabled_flag=False,
+        decoder_self_attn_enabled_flag=False,
+        expert_option=SoftMixtureOfExpertsConfig,
+        slots_per_expert=2,
+        target_sequence_length=5,
+    )
+    source = torch.tensor([[2, 8, 3, 0], [2, 9, 10, 3]])
+    target = torch.tensor([[2, 4, 5, 6, 3], [2, 11, 15, 12, 3]])
+    full, _ = model(source, target)
+    for stop in range(1, target.size(1)):
+        prefix, _ = model(source, target[:, :stop])
+        torch.testing.assert_close(prefix, full[:, :stop], atol=2e-6, rtol=2e-5)
+    target[:, 1] = 17
+    changed, _ = model(source, target)
+    assert not torch.allclose(changed[:, 3:], full[:, 3:])
+
+
+def test_encoder_only_expansion_sizes_cross_with_decoder_self_off():
+    name = "transformer/linear"
+    model = _model(
+        name,
+        decoder_self_attn_enabled_flag=False,
+        encoder_sequence_expansion_flag=True,
+        encoder_sequence_expansion_max_new_tokens=2,
+        encoder_sequence_expansion_model_config=LinearLayerConfig(bias_flag=True),
+    )
+    (target,) = (m for m in model.modules() if isinstance(m, TransformerDecoderLayer))
+    cross = target.cross_attention_model.cfg
+    assert (cross.target_sequence_length, cross.source_sequence_length) == (3, 6)
+    assert not hasattr(target.cfg.self_attention_config, "target_sequence_length")
+    assert execute(model, name)[0].isfinite().all()
 
 
 @pytest.mark.parametrize("name", TRANSLATORS)
@@ -331,7 +515,10 @@ def test_cross_projection_penalties_ignore_added_target_padding(family):
     "name", ["transformer/expert_linear", "transformer/expert_linear_adaptive"]
 )
 @pytest.mark.parametrize("coupling", ["capacity", "branch"])
-def test_causal_decoder_cannot_share_sparse_cross_query_routes(name, coupling):
+@pytest.mark.parametrize("self_enabled", [True, False])
+def test_causal_decoder_cannot_share_sparse_cross_query_routes(
+    name, coupling, self_enabled
+):
     from copy import deepcopy
 
     from tests.unit.test_attention_sparse_isolation import configure_coupling
@@ -357,6 +544,7 @@ def test_causal_decoder_cannot_share_sparse_cross_query_routes(name, coupling):
                 source_sequence_length=7,
                 target_sequence_length=5,
                 attn_source_memory_flag=False,
+                decoder_self_attn_enabled_flag=self_enabled,
                 decoder_cross_attn_variant_config=template,
             ),
         )

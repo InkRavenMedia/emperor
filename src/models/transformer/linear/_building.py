@@ -22,6 +22,7 @@ from emperor.transformer import (
 )
 from models import _attention_source_memory as _source_memory
 from models import _sequence_expansion
+from models._attention_options import disabled_self_attention
 from models._residual_stack import residual_source_from_settings
 from models.transformer._attention import translation_attention
 from models.transformer._experiment_builder import (
@@ -80,6 +81,9 @@ def _self_attention(
     maximum_length: int,
     causal: bool,
 ):
+    disabled = disabled_self_attention(options, causal=causal)
+    if disabled is not None:
+        return disabled
     projection_model_config = _projection_stack(runtime, options)
     source_memory_config = _source_memory.build_source_memory_config(options)
     return translation_attention(
