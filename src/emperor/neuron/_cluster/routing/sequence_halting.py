@@ -22,6 +22,7 @@ from emperor.halting import (
 )
 from emperor.neuron._cluster.routing.halting import NeuronHaltingLifecycle
 from emperor.neuron._cluster.routing.sequence_tokens import SequenceTokens
+from emperor.neuron._trace import TokenACTTrace
 
 if TYPE_CHECKING:
     from emperor.neuron._cluster.routing.sequence_visits import SequenceBranches
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
 
 @dataclass
 class WinnerRouteACT:
-    """One routing round's predictors, sharing the image-aligned ACT state."""
+    """One visit's predictors, sharing a trajectory across changes of winner."""
 
     config: AdaptiveComputationTimeConfig
     branches: SequenceBranches
@@ -39,8 +40,8 @@ class WinnerRouteACT:
     def update(
         self,
         previous: HaltingStateBase | None,
-        summary: Tensor,
-        active: Tensor,
+        hidden: Tensor,
+        valid: Tensor,
         final_step: bool,
     ) -> AdaptiveComputationTimeState:
         assert self.config.input_dim is not None
@@ -48,14 +49,14 @@ class WinnerRouteACT:
         assert previous is None or isinstance(previous, AdaptiveComputationTimeState)
         state, _ = AdaptiveComputationTime.transition(
             previous,
-            summary,
+            hidden,
             input_dim=self.config.input_dim,
             min_steps=self.config.min_steps,
             threshold=self.config.threshold,
             hidden_state_mode=self.config.hidden_state_mode,
             score=self._score,
             final_step=final_step,
-            valid=active,
+            valid=valid,
         )
         return state
 
@@ -63,17 +64,23 @@ class WinnerRouteACT:
         self.scored = eligible
         indices: list[Tensor] = []
         scores: list[Tensor] = []
+        values = hidden.flatten(0, -2)
         for branch in self.branches.outputs:
             won = self.winners[branch.rows] == branch.slots
-            rows = branch.rows[won & eligible[branch.rows]]
-            if not rows.numel():
+            if eligible.ndim == 1:
+                indices_for_gate = branch.rows[won & eligible[branch.rows]]
+            else:
+                rows = branch.rows[won]
+                local, positions = eligible.index_select(0, rows).nonzero(as_tuple=True)
+                indices_for_gate = rows[local] * hidden.size(1) + positions
+            if not indices_for_gate.numel():
                 continue
             model = branch.neuron.route_halting_model
             assert model is not None
-            indices.append(rows)
-            scores.append(model.score(hidden.index_select(0, rows)))
-        # Groups can interleave. Restore eligible image order without detaching
-        # the logits or gathering any of the trajectory's differentiable state.
+            indices.append(indices_for_gate)
+            scores.append(model.score(values.index_select(0, indices_for_gate)))
+        # transition's masked_scatter consumes eligible positions in row-major
+        # order. Only reorder the logits, never the trajectory itself.
         return torch.cat(scores).index_select(0, torch.cat(indices).argsort())
 
     def trace_masks(self, halted: Tensor, winning_valid: Tensor) -> dict[str, Tensor]:
@@ -83,6 +90,62 @@ class WinnerRouteACT:
             "threshold_halt_mask": scored & halted,
             "forced_halt_mask": winning_valid & halted & ~scored,
         }
+
+
+class TokenRouteACT:
+    """One forward's outer ACT over the original encoder positions."""
+
+    def __init__(self, tokens: SequenceTokens, return_trace: bool) -> None:
+        self.live = ~tokens.padding
+        self.completed = torch.zeros_like(self.live)
+        self.state: AdaptiveComputationTimeState | None = None
+        self.return_trace = return_trace
+        self.trace: TokenACTTrace | None = None
+
+    def update(
+        self,
+        raw: SequenceTokens,
+        winners: WinnerRouteACT,
+        winning_valid: Tensor,
+        final_step: bool,
+    ) -> None:
+        advancing = self.live & winning_valid[:, None]
+        # transition records the supplied validity anew and treats initially
+        # invalid positions as halted. Keep previous answers valid even when
+        # their neighbours escape. Its own halt mask suppresses further mass.
+        valid = self.completed | advancing
+        previous = self.state
+        self.state = winners.update(previous, raw.hidden, valid, final_step)
+        assert self.state.halt_mask is not None
+        self.completed = valid & self.state.halt_mask
+        if self.return_trace:
+            scored = winners.scored
+            if scored is None:
+                scored = torch.zeros_like(self.live)
+            finished = advancing & self.completed
+            crossed = finished & scored
+            self.trace = TokenACTTrace(
+                live_mask=self.live,
+                gate_scored_mask=scored,
+                threshold_halt_mask=crossed,
+                threshold_with_prior_mass_mask=(
+                    crossed & (previous.accumulated_halt_probabilities > 0)
+                    if previous is not None
+                    else torch.zeros_like(crossed)
+                ),
+                forced_halt_mask=finished & ~scored,
+                escaped_mask=self.live & ~winning_valid[:, None],
+            )
+        self.live = advancing & ~self.completed
+
+    def finish(self, raw: SequenceTokens) -> SequenceTokens:
+        # Both threshold and forced exits have spent the full remainder.
+        # Escaped positions discard their partial mass and keep the raw mix.
+        assert self.state is not None
+        answer = self.state.accumulated_hidden.to(raw.hidden.dtype)
+        return replace(
+            raw, hidden=torch.where(self.completed[..., None], answer, raw.hidden)
+        )
 
 
 class SequenceHalting:

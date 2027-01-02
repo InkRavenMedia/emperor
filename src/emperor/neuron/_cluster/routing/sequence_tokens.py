@@ -168,9 +168,14 @@ class SequenceTokens:
         hidden = hidden.masked_fill(padding.unsqueeze(-1), 0)
         return replace(result, hidden=hidden, key_padding_mask=padding)
 
-    def summary(self) -> Tensor:
-        count = (~self.padding).sum(dim=1, keepdim=True).clamp_min(1)
-        values = self.hidden.masked_fill(self.padding.unsqueeze(-1), 0)
+    def update_live(self, proposal: Tensor, live: Tensor) -> SequenceTokens:
+        """Commit a dense proposal without changing positions or frozen context."""
+        return replace(self, hidden=torch.where(live[..., None], proposal, self.hidden))
+
+    def summary(self, live: Tensor | None = None) -> Tensor:
+        excluded = self.padding if live is None else self.padding | ~live
+        count = (~excluded).sum(dim=1, keepdim=True).clamp_min(1)
+        values = self.hidden.masked_fill(excluded.unsqueeze(-1), 0)
         dtype = self.hidden.dtype
         accumulation_dtype = (
             torch.float32 if dtype in (torch.float16, torch.bfloat16) else dtype

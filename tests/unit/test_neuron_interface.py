@@ -23,6 +23,7 @@ from emperor.neuron import (
     NeuronClusterTraceStep,
     NeuronConfig,
     NeuronEvolutionStage,
+    NeuronHaltingGranularityOptions,
     NeuronHaltingOwnerOptions,
     NeuronRegionConfig,
     NucleusConfig,
@@ -60,6 +61,7 @@ EXPECTED_EXPORTS = (
     "NeuronEvolutionStage",
     "NeuronFeedbackConfig",
     "NeuronFeedbackOptions",
+    "NeuronHaltingGranularityOptions",
     "NeuronHaltingOwnerOptions",
     "NeuronOptimizerOptions",
     "NeuronRegionConfig",
@@ -99,6 +101,7 @@ EXPECTED_OWNERS = {
     "NeuronEvolutionStage": "emperor.neuron._config",
     "NeuronFeedbackConfig": "emperor.neuron._feedback.config",
     "NeuronFeedbackOptions": "emperor.neuron._options",
+    "NeuronHaltingGranularityOptions": "emperor.neuron._options",
     "NeuronHaltingOwnerOptions": "emperor.neuron._options",
     "NeuronOptimizerOptions": "emperor.neuron._update.config",
     "NeuronRegionConfig": "emperor.neuron._config",
@@ -216,6 +219,7 @@ CLUSTER_CONFIG_FIELDS = (
     "learning_config",
     "halting_owner",
     "nucleus_regions",
+    "halting_granularity",
 )
 TRACE_STEP_FIELDS = (
     "probabilities",
@@ -229,6 +233,7 @@ TRACE_STEP_FIELDS = (
     "gate_scored_mask",
     "threshold_halt_mask",
     "forced_halt_mask",
+    "token_act",
 )
 TRACE_FIELDS = (
     "input_shape",
@@ -246,6 +251,7 @@ TRACE_FIELDS = (
     "entry_gate_scored_mask",
     "entry_threshold_halt_mask",
     "entry_forced_halt_mask",
+    "entry_token_act",
 )
 
 NEURON_TOPOLOGY = (
@@ -652,6 +658,13 @@ print(json.dumps({{
         self.assertEqual(
             tuple((option.name, option.value) for option in NeuronHaltingOwnerOptions),
             (("CLUSTER", "cluster"), ("WINNING_NEURON", "winning_neuron")),
+        )
+        self.assertEqual(
+            tuple(
+                (option.name, option.value)
+                for option in NeuronHaltingGranularityOptions
+            ),
+            (("SEQUENCE", "sequence"), ("TOKEN", "token")),
         )
         self.assertEqual(
             tuple((option.name, option.value) for option in TerminalRangeOptions),

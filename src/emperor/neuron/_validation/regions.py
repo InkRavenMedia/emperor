@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, cast
 from emperor._validation import ConfigurationVisit
 from emperor.neuron._neuron.validation import NeuronValidator
 from emperor.neuron._options import (
+    NeuronHaltingGranularityOptions,
     NeuronSequenceRoutingOptions,
 )
 from emperor.neuron._validation.common import NeuronValidationMixin
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
     )
     from emperor.neuron._neuron.core import Neuron
     from emperor.neuron._nucleus import Nucleus
+    from emperor.transformer.sequence_expansion import SequenceExpansionConfig
 
 
 class RegionalValidationMixin(NeuronValidationMixin):
@@ -267,13 +269,26 @@ class RegionalValidationMixin(NeuronValidationMixin):
         # A scheduled expansion happens before routing, once for the whole grid.
         default = ConfigurationVisit.expansions(cfg.neuron_config.nucleus_config)
         shared = default[0] if default and default[0].policy is not None else None
-        for declaration in ConfigurationVisit.expansions(template.nucleus_config):
+        declarations = ConfigurationVisit.expansions(template.nucleus_config)
+        cls.__validate_token_positions(cfg, declarations)
+        for declaration in declarations:
             if declaration.policy is not None and declaration != shared:
                 raise ValueError(
                     "Region expansion must match the cluster expansion policy."
                 )
         if shared is not None and shared.policy is not None and shared.policy.enabled:
             cls.__validate_expansion_input_gradient(template)
+
+    @staticmethod
+    def __validate_token_positions(
+        cfg: "NeuronClusterConfig", declarations: list["SequenceExpansionConfig"]
+    ) -> None:
+        if cfg.halting_granularity is NeuronHaltingGranularityOptions.TOKEN and any(
+            e.policy is None or e.policy.enabled for e in declarations
+        ):
+            raise ValueError(
+                "TOKEN halting requires unchanged token positions. Disable sequence expansion."
+            )
 
     @classmethod
     def validate_expansion(cls, cfg: "NeuronClusterConfig") -> None:
@@ -285,6 +300,7 @@ class RegionalValidationMixin(NeuronValidationMixin):
         neuron = cfg.neuron_config
         assert neuron is not None
         declarations = ConfigurationVisit.expansions(neuron.nucleus_config)
+        cls.__validate_token_positions(cfg, declarations)
         if not any(getattr(e, "policy", None) is not None for e in declarations):
             return
         expansion = declarations[0]
