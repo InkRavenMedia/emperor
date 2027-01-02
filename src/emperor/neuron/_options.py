@@ -38,6 +38,11 @@ class NeuronHaltingOwnerOptions(Enum):
     WINNING_NEURON = "winning_neuron"
 
 
+class NeuronHaltingGranularityOptions(Enum):
+    SEQUENCE = "sequence"
+    TOKEN = "token"
+
+
 class TerminalRangeOptions(Enum):
     ONE = 1
     TWO = 2

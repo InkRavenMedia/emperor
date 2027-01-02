@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 
 from emperor._validation import ValidatorBase
 from emperor.neuron._options import (
+    NeuronHaltingGranularityOptions,
     NeuronHaltingOwnerOptions,
     NeuronSequenceRoutingOptions,
 )
@@ -37,6 +38,7 @@ class NeuronClusterValidator(
         "growth_warmup_steps",
         "max_total_growths",
         "halting_config",
+        "halting_granularity",
         "halting_owner",
         "initial_x_axis_total_neurons",
         "initial_y_axis_total_neurons",
@@ -374,7 +376,17 @@ class NeuronClusterValidator(
     @staticmethod
     def validate_halting_owner(cfg: "NeuronClusterConfig") -> None:
         owner = cfg.halting_owner
+        granularity = cfg.halting_granularity
+        if (
+            granularity is not None
+            and type(granularity) is not NeuronHaltingGranularityOptions
+        ):
+            raise TypeError(
+                "halting_granularity requires a NeuronHaltingGranularityOptions value."
+            )
         if owner is None or owner is NeuronHaltingOwnerOptions.CLUSTER:
+            if granularity is NeuronHaltingGranularityOptions.TOKEN:
+                raise ValueError("TOKEN halting requires halting_owner=WINNING_NEURON.")
             return
         if owner is not NeuronHaltingOwnerOptions.WINNING_NEURON:
             raise TypeError("halting_owner requires a NeuronHaltingOwnerOptions value.")

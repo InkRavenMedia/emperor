@@ -1,6 +1,7 @@
 """Ownership, restore and diagnostics for the learned-route ACT predictors."""
 
 import gc
+import pickle
 import tempfile
 import unittest
 from dataclasses import replace
@@ -22,16 +23,21 @@ from emperor.neuron import (
     NeuronClusterConfig,
     NeuronClusterMonitorCallback,
     NeuronClusterOptimizerSyncCallback,
+    NeuronHaltingGranularityOptions,
     NeuronHaltingOwnerOptions,
+    NeuronRegionConfig,
     NeuronSequenceRoutingOptions,
+    NucleusConfig,
     TerminalRoutingTreeConfig,
     TerminalRoutingTreeDepthOptions,
 )
 from emperor.neuron._cluster.routing.state import NeuronClusterForwardContext
 from emperor.sampler import CentroidRouterConfig
 from emperor.transformer import TransformerEncoderLayerState
+from emperor.transformer.sequence_expansion import ExpansionOwner, ExpansionPolicy
 from unit.test_neuron import NeuronTestCase, ScriptedSampler
 from unit.test_neuron_cluster_monitor import FakeLightningModule
+from unit.test_sequence_expansion import expansion_config
 from unit.test_transformer import encoder_stack
 
 
@@ -243,6 +249,91 @@ class TestWinnerLifecycle(NeuronTestCase):
                 with self.assertRaisesRegex(error, message):
                     replace(cfg, **{field: value}).build()
                 torch.testing.assert_close(before, torch.get_rng_state())
+
+    def test_strict_granularity_restore_and_legacy_default(self):
+        cfg = self.configuration(
+            neuron_config=self.full_sampler_neuron_config(
+                model_config=encoder_stack(embedding_dim=self.input_dim, num_layers=1)
+            )
+        )
+        sequence = NeuronHaltingGranularityOptions.SEQUENCE
+        token = NeuronHaltingGranularityOptions.TOKEN
+        with torch.random.fork_rng():
+            torch.manual_seed(130)
+            legacy = cfg.build().eval()
+            after = torch.get_rng_state()
+            torch.manual_seed(130)
+            explicit = replace(cfg, halting_granularity=sequence).build().eval()
+            torch.testing.assert_close(torch.get_rng_state(), after)
+        self.assertIs(legacy.halting_granularity, sequence)
+        torch.testing.assert_close(explicit.state_dict(), legacy.state_dict())
+        explicit.load_state_dict(legacy.state_dict(), strict=True)
+
+        # A legacy whole-module pickle predates both the config field and
+        # the resolved runtime attribute.
+        del legacy.halting_granularity
+        del legacy.cfg.halting_granularity
+        restored = pickle.loads(pickle.dumps(legacy))
+        self.assertIs(restored.halting_granularity, sequence)
+        token_cfg = replace(cfg, halting_granularity=token)
+        original = token_cfg.build().eval()
+        self.assertTrue(original.sequence_preserve_positions)
+        self.assertEqual(original.state_dict().keys(), restored.state_dict().keys())
+        target = token_cfg.build().eval()
+        target.load_state_dict(original.state_dict(), strict=True)
+        self.assertIs(target.halting_granularity, token)
+        self.assertIs(pickle.loads(pickle.dumps(target)).halting_granularity, token)
+
+        inputs = torch.arange(24, dtype=torch.float32).reshape(2, 3, 4)
+        for source, loaded in ((restored, explicit), (original, target)):
+            outputs = []
+            for cluster in (source, loaded):
+                cluster.entry_sampler = ScriptedSampler([0, 1], [0.8, 0.2])
+                first = cluster.cluster["neuron_1_1_1"]
+                first.terminal.sampler = ScriptedSampler(
+                    [self.terminal_connection_index(first.terminal, (1, 1, 1))], [1.0]
+                )
+                output, trace = cluster(
+                    TransformerEncoderLayerState(inputs), return_trace=True
+                )
+                self.assertEqual(trace.entry_token_act is None, source is restored)
+                outputs.append(output.hidden)
+            torch.testing.assert_close(*outputs, rtol=0, atol=0)
+
+    def test_token_granularity_requires_winner_and_stable_positions(self):
+        cfg = self.configuration(
+            halting_granularity=NeuronHaltingGranularityOptions.TOKEN
+        )
+        for invalid in ("TOKEN", False):
+            with self.assertRaisesRegex(TypeError, "halting_granularity"):
+                replace(cfg, halting_granularity=invalid).build()
+        for owner in (None, NeuronHaltingOwnerOptions.CLUSTER):
+            with self.assertRaisesRegex(ValueError, "WINNING_NEURON"):
+                replace(cfg, halting_owner=owner).build()
+        for policy in (None, ExpansionPolicy(owner=ExpansionOwner.NEURON)):
+            stack = encoder_stack(embedding_dim=self.input_dim, num_layers=1)
+            stack.layer_config.sequence_expansion_config = expansion_config(
+                policy=policy, positional_embedding_config=None
+            )
+            expanding = self.full_sampler_neuron_config(model_config=stack)
+            region = NeuronRegionConfig((3, 1, 1), (3, 1, 1), expanding.nucleus_config)
+            for altered in (
+                replace(cfg, neuron_config=expanding),
+                replace(cfg, nucleus_regions=(region,)),
+            ):
+                with self.assertRaisesRegex(ValueError, "unchanged token positions"):
+                    altered.build()
+
+    def test_nested_cluster_preserves_legacy_nucleus_identity(self):
+        # Nucleus identity recorded on 549ad9ec, before granularity was added.
+        legacy = "8d308537e7fdc196a974d52a3ccbf57f8498feb27d892c154b446de9824a2af6"
+        for mode in (None, *NeuronHaltingGranularityOptions):
+            inner = self.configuration(halting_granularity=mode)
+            identity = inner.architecture_identity(NucleusConfig(model_config=inner))
+            if mode is NeuronHaltingGranularityOptions.TOKEN:
+                self.assertNotEqual(identity.hex(), legacy)
+            else:
+                self.assertEqual(identity.hex(), legacy)
 
     def test_reference_run_rejects_winner_owned_halting(self):
         cluster = self.configuration().build().eval()

@@ -11,6 +11,7 @@ from emperor.neuron._options import NeuronSequenceRoutingOptions
 
 if TYPE_CHECKING:
     from emperor.neuron._cluster.model import NeuronCluster
+    from emperor.neuron._cluster.routing.sequence_tokens import SequenceTokens
     from emperor.transformer import (
         TransformerDecoderLayerState,
         TransformerEncoderLayerState,
@@ -18,6 +19,25 @@ if TYPE_CHECKING:
 
 
 class SequenceRoutingValidator:
+    @staticmethod
+    def validate_token_layout(
+        state: TransformerEncoderLayerState, incoming: SequenceTokens | None = None
+    ) -> None:
+        if state.sequence_expansions or (
+            incoming is not None and state.hidden.shape != incoming.hidden.shape
+        ):
+            raise ValueError("TOKEN route ACT requires unchanged token positions.")
+        if incoming is None:
+            return
+        mask = state.key_padding_mask
+        if mask is None:
+            unchanged = not incoming.padding.any()
+        else:
+            padding = mask if mask.dtype == torch.bool else mask.isneginf()
+            unchanged = torch.equal(incoming.padding, padding)
+        if not unchanged:
+            raise ValueError("TOKEN route ACT requires unchanged padding positions.")
+
     @staticmethod
     def validate_hidden_dimensions(hidden: Tensor, owner: NeuronCluster) -> None:
         if hidden.ndim != 3 or hidden.shape[-1] != owner.input_dim:

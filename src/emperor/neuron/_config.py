@@ -10,6 +10,7 @@ from emperor.layers import AttentionResidualConfig
 from emperor.neuron._exit import ExitConfig, WeightedReadinessVoteConfig
 from emperor.neuron._feedback.config import NeuronFeedbackConfig
 from emperor.neuron._options import (
+    NeuronHaltingGranularityOptions,
     NeuronHaltingOwnerOptions,
     NeuronSequenceRoutingOptions,
     NeuronUpdateOptions,
@@ -380,7 +381,7 @@ class NeuronClusterConfig(ConfigBase):
     halting_owner: NeuronHaltingOwnerOptions | None = optional_field(
         "CLUSTER (default) shares one route gate. WINNING_NEURON gives each "
         "Neuron a separate ACT gate for learned encoder sequences with RAW "
-        "continuation and beam width one. The image retains its route state."
+        "continuation and beam width one."
     )
     nucleus_regions: (
         tuple[NeuronRegionConfig, ...] | list[NeuronRegionConfig] | None
@@ -388,6 +389,11 @@ class NeuronClusterConfig(ConfigBase):
         "Ordered, inclusive boxes in one-based (x, y, z) grid coordinates. "
         "The first matching region selects the nucleus at creation. Unmatched "
         "positions use neuron_config.nucleus_config. Omit for a uniform cluster."
+    )
+    halting_granularity: NeuronHaltingGranularityOptions | None = optional_field(
+        "SEQUENCE (default) shares one stopping decision across the sequence. "
+        "TOKEN uses the winning Neuron's ACT gate independently at each original "
+        "position while keeping one spatial route per sequence."
     )
 
     def region_identity(self) -> bytes:
@@ -416,6 +422,13 @@ class NeuronClusterConfig(ConfigBase):
                     (item.name, cls.__region_value(getattr(value, item.name)))
                     for item in fields(value)
                     if item.init
+                    # Preserve legacy identities when a nucleus is itself a cluster.
+                    and (
+                        item.name != "halting_granularity"
+                        or not isinstance(value, NeuronClusterConfig)
+                        or value.halting_granularity
+                        is NeuronHaltingGranularityOptions.TOKEN
+                    )
                     and (
                         item.name
                         not in ("train_attention_source_memory", "evolution_stages")
