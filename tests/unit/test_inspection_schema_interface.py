@@ -817,7 +817,17 @@ class InspectionSchemaInterfaceTests(unittest.TestCase):
                 False,
                 "CLUSTER",
                 "CLUSTER shares one route controller. WINNING_NEURON uses the occupied "
-                "winner's predictor on the pooled mixture and retains image ACT state.",
+                "winner's predictor on the mixed response.",
+            ),
+            (
+                "CLUSTER_HALTING_GRANULARITY",
+                "Neuron Cluster",
+                "enum",
+                False,
+                "SEQUENCE",
+                "SEQUENCE scores the pooled mixture once per image. TOKEN scores each live "
+                "position separately with the winning Neuron's ACT gate. All positions share "
+                "one route and keep their original order.",
             ),
         )
 
