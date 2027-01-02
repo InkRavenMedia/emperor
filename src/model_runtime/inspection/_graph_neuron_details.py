@@ -212,6 +212,9 @@ class NeuronDetails:
                 )
                 if details["halting"] and isinstance(owner, Enum):
                     details["haltingOwner"] = owner.name
+                    granularity = getattr(module, "halting_granularity", None)
+                    if owner.name == "WINNING_NEURON" and isinstance(granularity, Enum):
+                        details["haltingGranularity"] = granularity.name
             history = getattr(neuron, "sequence_residual_config", None)
             if history is not None:
                 query = getattr(history, "model_config", None)

@@ -42,6 +42,7 @@ from emperor.neuron import (
     AxonsConfig,
     NeuronClusterConfig,
     NeuronConfig,
+    NeuronHaltingGranularityOptions,
     NeuronHaltingOwnerOptions,
     NeuronSequenceRoutingOptions,
     NucleusConfig,
@@ -138,6 +139,9 @@ class ClusterOptions:
     halting_owner: NeuronHaltingOwnerOptions = field(
         default=NeuronHaltingOwnerOptions.CLUSTER, kw_only=True
     )
+    halting_granularity: NeuronHaltingGranularityOptions = field(
+        default=NeuronHaltingGranularityOptions.SEQUENCE, kw_only=True
+    )
     max_steps: int
     terminal_top_k: int
     terminal_xy_axis_range: TerminalRangeOptions
@@ -199,6 +203,13 @@ class ClusterOptions:
         from models._cluster_controls import TerminalRouterOptions
 
         winner = self.halting_owner is NeuronHaltingOwnerOptions.WINNING_NEURON
+        if (
+            self.halting_granularity is NeuronHaltingGranularityOptions.TOKEN
+            and not winner
+        ):
+            raise ValueError(
+                "TOKEN halting requires cluster_halting_owner=WINNING_NEURON."
+            )
         if not winner and self.residual_query_model_config is None:
             return
         if winner and (
@@ -342,13 +353,22 @@ def declare_cluster_defaults(
         annotations["CLUSTER_HALTING_OWNER"] = Annotated[
             NeuronHaltingOwnerOptions, section.child("Halting")
         ]
-        namespace.setdefault("CONFIG_FIELD_APPLICABILITY", {})[
-            "CLUSTER_HALTING_OWNER"
-        ] = {
+        applicability = namespace["CONFIG_FIELD_APPLICABILITY"]
+        applicability["CLUSTER_HALTING_OWNER"] = {
             "CLUSTER_FLAG": (True,),
             "CLUSTER_ROUTING_MODE": (NeuronSequenceRoutingOptions.LEARNED,),
             "CLUSTER_HALTING_FLAG": (True,),
             "CLUSTER_HALTING_OPTION": (AdaptiveComputationTimeConfig,),
+        }
+        namespace["CLUSTER_HALTING_GRANULARITY"] = (
+            NeuronHaltingGranularityOptions.SEQUENCE
+        )
+        annotations["CLUSTER_HALTING_GRANULARITY"] = Annotated[
+            NeuronHaltingGranularityOptions, section.child("Halting")
+        ]
+        applicability["CLUSTER_HALTING_GRANULARITY"] = {
+            **applicability["CLUSTER_HALTING_OWNER"],
+            "CLUSTER_HALTING_OWNER": (NeuronHaltingOwnerOptions.WINNING_NEURON,),
         }
         namespace.setdefault("_CONFIG_OBJECT_TYPES", {})[
             "CLUSTER_NUCLEUS_COMPRESSION_CONFIG"
@@ -464,15 +484,33 @@ def pop_optional_cluster_options(
         raise TypeError(
             "cluster_halting_owner requires a NeuronHaltingOwnerOptions value."
         )
+    granularity = kwargs.pop(
+        "cluster_halting_granularity",
+        getattr(
+            config_module,
+            "CLUSTER_HALTING_GRANULARITY",
+            NeuronHaltingGranularityOptions.SEQUENCE,
+        ),
+    )
+    if not isinstance(granularity, NeuronHaltingGranularityOptions):
+        raise TypeError(
+            "cluster_halting_granularity requires a NeuronHaltingGranularityOptions value."
+        )
     query = kwargs.pop(
         "cluster_residual_query_model_config",
         getattr(config_module, "CLUSTER_RESIDUAL_QUERY_MODEL_CONFIG", None),
     )
     if not enabled and (
-        query is not None or owner is NeuronHaltingOwnerOptions.WINNING_NEURON
+        query is not None
+        or owner is NeuronHaltingOwnerOptions.WINNING_NEURON
+        or granularity is NeuronHaltingGranularityOptions.TOKEN
     ):
         raise ValueError("Winner ACT and route query models require cluster_flag.")
-    values.update(halting_owner=owner, residual_query_model_config=query)
+    values.update(
+        halting_owner=owner,
+        halting_granularity=granularity,
+        residual_query_model_config=query,
+    )
     if advanced.get("CLUSTER_BEAM_WIDTH") == 1:
         advanced.pop("CLUSTER_BEAM_WIDTH")
     if "CLUSTER_NUCLEUS_ACCELERATION_THRESHOLD" in vars(config_module):
@@ -633,6 +671,14 @@ def build_cluster_config(
     sequence_length: int | None = None,
 ) -> NeuronClusterConfig:
     expansion = _sequence_expansion.expansion_config(encoder)
+    if (
+        options.halting_granularity is NeuronHaltingGranularityOptions.TOKEN
+        and expansion is not None
+        and (expansion.policy is None or expansion.policy.enabled)
+    ):
+        raise ValueError(
+            "TOKEN halting requires unchanged token positions. Disable sequence expansion."
+        )
     if expansion and expansion.policy:
         if tensor or not expansion.policy.before_neuron:
             raise ValueError(
@@ -736,6 +782,7 @@ def build_cluster_config(
         max_steps=options.max_steps,
         halting_config=halting,
         halting_owner=options.halting_owner,
+        halting_granularity=options.halting_granularity,
         stopping_config=options.stopping_config,
         entry_sampler_config=entry_sampler,
         growth_threshold=options.growth_threshold,
