@@ -10,9 +10,13 @@ from emperor.halting import AdaptiveComputationTimeConfig
 from emperor.layers import LayerState
 from emperor.neuron._cluster.routing.sequence_halting import (
     SequenceHalting,
+    TokenRouteACT,
     WinnerRouteACT,
 )
-from emperor.neuron._options import NeuronHaltingOwnerOptions
+from emperor.neuron._options import (
+    NeuronHaltingGranularityOptions,
+    NeuronHaltingOwnerOptions,
+)
 from emperor.neuron._trace import NeuronClusterTraceStep
 from emperor.supervision import SupervisionContext
 
@@ -31,6 +35,11 @@ class LearnedSequence:
     raw: SequenceTokens
     active: Tensor
     escaped: Tensor
+    token_act: TokenRouteACT | None = None
+
+    @property
+    def live(self) -> Tensor | None:
+        return self.token_act.live if self.token_act is not None else None
 
     @classmethod
     def route(
@@ -55,6 +64,8 @@ class LearnedSequence:
             else torch.ones_like(rows, dtype=torch.bool)
         )
         path = cls(tokens, tokens, entry_active, torch.zeros_like(entry_active))
+        if owner.halting_granularity is NeuronHaltingGranularityOptions.TOKEN:
+            path.token_act = TokenRouteACT(tokens, return_trace)
         halting = SequenceHalting(
             owner.halting_model, owner.cfg.stopping_config, owner.training
         )
@@ -83,10 +94,14 @@ class LearnedSequence:
                 path.tokens = type(path.tokens).from_state(
                     logical, preserve_positions=True
                 )
+            live = path.live
             branches = visits.process(
-                path.tokens, coordinates, path.active, history, groups=groups
+                path.tokens, coordinates, path.active, history, groups=groups, live=live
             )
             path.raw = path.__mix_branches(branches, probabilities)
+            if live is not None:
+                # Frozen context must bypass route weights and history writes.
+                path.raw = path.tokens.update_live(path.raw.hidden, live)
             if scope is not None and torch.is_grad_enabled():
                 scope.mixture(path.raw.hidden, probabilities, branches.outputs)
             loss = LayerState.sum_losses(loss, branches.loss)
@@ -106,7 +121,7 @@ class LearnedSequence:
             if return_trace:
                 masks = (
                     winner_act.trace_masks(halted, winning_valid)
-                    if winner_act is not None
+                    if winner_act is not None and path.token_act is None
                     else {}
                 )
                 steps.append(
@@ -118,6 +133,9 @@ class LearnedSequence:
                         winner,
                         halted,
                         path.active,
+                        token_act=path.token_act.trace
+                        if path.token_act is not None
+                        else None,
                         **masks,
                     )
                 )
@@ -126,7 +144,12 @@ class LearnedSequence:
                 break
             hop += 1
             routes = visits.depart(
-                path.tokens, coordinates[rows, winner], path.active, path.escaped, loss
+                path.tokens,
+                coordinates[rows, winner],
+                path.active,
+                path.escaped,
+                loss,
+                live=path.live,
             )
             loss = routes.loss
             if routes.probabilities is None or routes.coordinates is None:
@@ -134,7 +157,10 @@ class LearnedSequence:
             probabilities, coordinates = routes.probabilities, routes.coordinates
             path.active = routes.called_mask
 
-        tokens, ponder = halting.finish(path.tokens, path.raw, path.escaped)
+        if path.token_act is not None:
+            tokens, ponder = path.token_act.finish(path.raw), None
+        else:
+            tokens, ponder = halting.finish(path.tokens, path.raw, path.escaped)
         if scope is not None and scope.collect_cooperation:
             scope.observe("#cooperation", tokens.hidden.detach())
         loss = LayerState.sum_losses(loss, ponder)
@@ -158,6 +184,12 @@ class LearnedSequence:
         winner_act: WinnerRouteACT | None,
     ) -> Tensor:
         self.escaped = self.escaped | (self.active & ~winning_valid)
+        if self.token_act is not None:
+            assert winner_act is not None
+            self.token_act.update(self.raw, winner_act, winning_valid, final_step)
+            self.tokens = self.raw
+            self.active = self.token_act.live.any(dim=1)
+            return ~self.active & ~self.escaped & self.token_act.completed.any(dim=1)
         eligible = (
             branches.valid.any(dim=1)
             if halting.model is not None and halting.session is None

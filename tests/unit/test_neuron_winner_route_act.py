@@ -1,4 +1,4 @@
-"""Image-aligned route ACT with separate predictors at occupied Neurons."""
+"""Image and token route ACT with separate predictors at occupied Neurons."""
 
 from dataclasses import replace
 from unittest.mock import patch
@@ -12,6 +12,7 @@ from emperor.layers import AttentionResidualConfig
 from emperor.linears import LinearLayerConfig
 from emperor.neuron import (
     NeuronClusterConfig,
+    NeuronHaltingGranularityOptions,
     NeuronHaltingOwnerOptions,
     NeuronSequenceRoutingOptions,
 )
@@ -32,7 +33,16 @@ class _Shift(nn.Module):
         return replace(state, hidden=state.hidden + self.shift)
 
 
-def _cluster(*, hops=3, winner=True, minimum=2, history=False, balance=None):
+def _cluster(
+    *,
+    hops=3,
+    winner=True,
+    minimum=2,
+    history=False,
+    balance=None,
+    token=False,
+    maturity=False,
+):
     fixture = NeuronTestCase()
     neuron = fixture.full_sampler_neuron_config(
         model_config=encoder_stack(embedding_dim=4, num_layers=1)
@@ -48,6 +58,10 @@ def _cluster(*, hops=3, winner=True, minimum=2, history=False, balance=None):
     options = (
         {"halting_owner": NeuronHaltingOwnerOptions.WINNING_NEURON} if winner else {}
     )
+    if token:
+        options["halting_granularity"] = NeuronHaltingGranularityOptions.TOKEN
+    if maturity:
+        options.update(growth_threshold=100, growth_local_maturity_flag=True)
     cluster = NeuronClusterConfig(
         x_axis_total_neurons=2,
         y_axis_total_neurons=1,
@@ -118,6 +132,256 @@ class _Scores:
         assert logits.numel() == len(hidden)
         self.inputs.append(hidden)
         return logits[:, None]
+
+
+@pytest.mark.parametrize("escape", [False, True])
+def test_token_answers_survive_another_positions_cap_or_escape(monkeypatch, escape):
+    cluster = _cluster(token=True)
+    first, second = cluster.cluster.values()
+    routes = _Departures(
+        first, [(1, 2, 0.75)], [(1, 2, 0.75)], [(0 if escape else 1, 2, 0.75)]
+    )
+    _Departures(second)
+    scores = _Scores(monkeypatch, first, [0.6, 0.2], [0.45, 0.3])
+    _Scores(monkeypatch, second)
+    proposals = torch.tensor(
+        [[1, 1], [10, 10], [20, 20], [999, 30]], dtype=torch.float64, requires_grad=True
+    )
+    inputs = []
+
+    def propose(module, args, output):
+        if module is second.nucleus.model:
+            inputs.append(args[0].hidden)
+        a, b = proposals[len(module.batch_sizes) - 1]
+        hidden = torch.stack((a, a, b))[None, :, None].expand_as(output.hidden)
+        return replace(output, hidden=hidden)
+
+    for site in cluster.cluster.values():
+        site.nucleus.model.register_forward_hook(propose)
+    padding = torch.tensor([[False, True, False]])
+    result, trace = cluster(
+        TransformerEncoderLayerState(
+            torch.zeros(1, 3, 4, dtype=torch.float64), key_padding_mask=padding
+        ),
+        return_trace=True,
+    )
+    assert len(routes.inputs) == 3 and len(scores.inputs) == 2
+    trace.validate_token_act()
+    assert trace.token_depth.tolist() == [[3, 0, 4]]
+    assert trace.steps[1].token_act.threshold_halt_mask.tolist() == [
+        [True, False, False]
+    ]
+    cap = trace.steps[2].token_act
+    assert cap.live_mask.tolist() == [[False, False, True]]
+    assert not cap.gate_scored_mask.any()
+    assert cap.forced_halt_count.item() == int(not escape)
+    assert cap.escaped_count.item() == int(escape)
+    assert inputs[-1][0, :, 0].tolist() == [20, 0, 20]
+    assert result.hidden[0, :, 0].tolist() == pytest.approx(
+        [14, 0, 22.5 if escape else 23]
+    )
+    torch.testing.assert_close(result.key_padding_mask, padding)
+    result.hidden[..., 0].sum().backward()
+    torch.testing.assert_close(
+        proposals.grad,
+        proposals.new_tensor(
+            [
+                [0, 0],
+                [0.6, 0 if escape else 0.2],
+                [0.4, 0.75 if escape else 0.3],
+                [0, 0.25 if escape else 0.5],
+            ]
+        ),
+    )
+    assert scores.logits[0].grad.tolist() == pytest.approx(
+        [-2.4, 0 if escape else -3.2]
+    )
+    assert scores.logits[1].grad.tolist() == pytest.approx([0, 0 if escape else -2.1])
+
+
+def test_token_interleaved_winners_match_primitive_and_only_live_positions_route(
+    monkeypatch,
+):
+    cluster = _cluster(token=True)
+    first, second = cluster.cluster.values()
+    # Rows 0 and 2 win at the first site on visit 2 and the second on visit 3.
+    # Row 1 does the reverse, then finishes. Ties belong to slot zero.
+    first_routes = _Departures(
+        first,
+        [(1, 2, 0.5), (1, 2, 0.25), (1, 0, 0.75)],
+        [(1, 2, 0.25), (2, 1, 0.5)],
+    )
+    second_routes = _Departures(second, [(1, 2, 0.75)], [(1, 2, 0.5)] * 2)
+    left = _Scores(monkeypatch, first, [0.6, 0.2, 0.3, 0.5], [0.6, 0.6])
+    right = _Scores(monkeypatch, second, [0.5, 0.55], [0.45, 0.3, 0.8, 0.2])
+    padding = torch.tensor(
+        [[False, True, False], [False, False, True], [True, False, False], [True] * 3]
+    )
+    x = torch.arange(48, dtype=torch.float64).reshape(4, 3, 4).requires_grad_()
+    key_bias = (x.detach()[..., 0] / 100).masked_fill(padding, -torch.inf)
+    attention = torch.arange(72, dtype=x.dtype).view(8, 3, 3)
+    state = TransformerEncoderLayerState(
+        x.masked_fill(padding[..., None], torch.inf),
+        key_padding_mask=key_bias,
+        attention_mask=attention,
+    )
+    calls = []
+    with first.nucleus.model.register_forward_pre_hook(
+        lambda _, args: calls.append(args[0])
+    ):
+        result, trace = cluster(state, return_trace=True)
+    trace.validate_token_act()
+    assert trace.token_depth.tolist() == [[3, 0, 4], [3, 3, 0], [0, 3, 4], [0, 0, 0]]
+    assert trace.steps[1].active_mask.tolist() == [True, False, True, False]
+    assert first.nucleus.model.batch_sizes == [3, 3, 3, 2]
+    assert second.nucleus.model.batch_sizes == [3, 2, 3, 2]
+    torch.testing.assert_close(calls[-1].attention_mask, attention[[0, 1, 4, 5]])
+    torch.testing.assert_close(calls[-1].key_padding_mask, key_bias[[0, 2]])
+    torch.testing.assert_close(result.key_padding_mask, key_bias)
+    torch.testing.assert_close(result.attention_mask, attention)
+
+    raw = [
+        (x + x.new_tensor(shifts)[:, None, None]).masked_fill(padding[..., None], 0)
+        for shifts in ([2, 2, 2, 0], [5, 6, 2.75, 0], [9, 8, 5.75, 0], [12, 0, 8.75, 0])
+    ]
+    valid = ~padding
+    torch.testing.assert_close(left.inputs[0], raw[1][[0, 2]][valid[[0, 2]]])
+    torch.testing.assert_close(right.inputs[1], raw[2][[0, 2]][valid[[0, 2]]])
+    torch.testing.assert_close(first_routes.inputs[1], raw[1][[0, 2]].sum(1) / 2)
+    torch.testing.assert_close(second_routes.inputs[1], raw[2][[0, 2], 2])
+    torch.testing.assert_close(calls[-1].hidden, raw[2][[0, 2]])
+
+    # Give a single ACT module the same six eligible logits in original order.
+    # Check the numerical answers and derivatives through both gate changes.
+    gate = first.route_halting_model
+    logits = [*left.logits, *right.logits]
+    ordered = [
+        torch.cat((a[:2], b, a[2:]))
+        for a, b in (
+            (left.logits[0], right.logits[0]),
+            (right.logits[1], left.logits[1]),
+        )
+    ]
+    trajectory = None
+    with patch.object(gate, "score", side_effect=ordered) as score:
+        for i, proposal in enumerate(raw):
+            trajectory, context = gate.update_halting_state(
+                trajectory, proposal, valid=valid, final_step=i == 3
+            )
+        assert score.call_count == 2
+    assert trajectory.accumulated_halt_probabilities[valid].eq(1).all()
+    expected, _ = gate.finalize_weighted_accumulation(trajectory, context)
+    torch.testing.assert_close(result.hidden, expected)
+    gradients = torch.autograd.grad(result.hidden.square().sum(), [x, *logits])
+    reference = torch.autograd.grad(expected.square().sum(), [x, *logits])
+    torch.testing.assert_close(gradients, reference)
+    assert all(g.isfinite().all() for g in gradients)
+    assert not gradients[0][padding].any()
+
+
+def test_singleton_token_matches_sequence_and_resets_grouped_visits(monkeypatch):
+    pair = [(1, 2, 0.75)]
+    inputs = torch.arange(8, dtype=torch.float64).view(2, 1, 4)
+    answers = []
+    for token in (False, True):
+        cluster = _cluster(hops=5, token=token, maturity=True).train()
+        first, second = cluster.cluster.values()
+        for _ in range(2):
+            _Departures(first, pair * 2, pair * 2, pair)
+            _Departures(second)
+            scores = _Scores(monkeypatch, first, [0.6, 0.2], [0.45, 0.3], [0.6])
+            _Scores(monkeypatch, second)
+            result, trace = cluster(
+                TransformerEncoderLayerState(inputs), return_trace=True
+            )
+            assert len(trace.steps) == 3 and trace.steps[-1].halt_mask.all()
+            if token:
+                trace.validate_token_act()
+                assert trace.token_depth.tolist() == [[3], [4]]
+            gradients = torch.autograd.grad(result.hidden.sum(), scores.logits)
+            answers.append((result.hidden, gradients))
+        for neuron in (first, second):
+            assert neuron.nucleus.model.batch_sizes == [2, 2, 2, 1] * 2
+            assert neuron.routed_training_calls.item() == 8
+    for actual in answers[1:]:
+        torch.testing.assert_close(actual, answers[0])
+
+
+def test_frozen_proposals_cannot_corrupt_routing_gradients(monkeypatch):
+    cluster = _cluster(hops=2, token=True, minimum=1)
+    first, second = cluster.cluster.values()
+    routes = _Departures(first, [(1, 2, 0.75)], [(1, 2, 0.75)])
+    sample = routes.sample_probabilities_and_indices
+    weights = []
+
+    def differentiable(hidden):
+        probabilities, *rest = sample(hidden)
+        weights.append(probabilities.requires_grad_())
+        return probabilities, *rest
+
+    monkeypatch.setattr(routes, "sample_probabilities_and_indices", differentiable)
+    _Scores(monkeypatch, first, [0.9999, 0.25], [0.25])
+    _Scores(monkeypatch, second)
+
+    def propose(module, args, output):
+        if len(module.batch_sizes) > 1:
+            mask = torch.tensor([True, False])[:, None]
+            return replace(output, hidden=output.hidden.masked_fill(mask, torch.nan))
+
+    with first.nucleus.model.register_forward_hook(propose):
+        result = cluster(
+            TransformerEncoderLayerState(torch.zeros(1, 2, 4, dtype=torch.float64))
+        )
+    assert result.hidden[0, :, 0].tolist() == [2, 4.5]
+    result.hidden.sum().backward()
+    assert all(w.grad.isfinite().all() and w.grad.any() for w in weights)
+
+
+def test_empty_entry_winner_escapes_only_valid_tokens_without_scoring(monkeypatch):
+    cluster = _cluster(token=True, minimum=1)
+    first, second = cluster.cluster.values()
+    cluster.entry_coordinates[0].zero_()
+    for site in (first, second):
+        _Scores(monkeypatch, site)
+        _Departures(site)
+    hidden = torch.zeros(2, 3, 4, dtype=torch.float64, requires_grad=True)
+    padding = torch.tensor([[False, True, False], [True] * 3])
+    result, trace = cluster(
+        TransformerEncoderLayerState(hidden, key_padding_mask=padding),
+        return_trace=True,
+    )
+    trace.validate_token_act()
+    assert not trace.steps and not trace.entry_halt_mask.any()
+    torch.testing.assert_close(trace.entry_token_act.escaped_mask, ~padding)
+    assert (
+        first.nucleus.model.batch_sizes == []
+        and second.nucleus.model.batch_sizes == [1]
+    )
+    assert result.hidden[0, :, 0].tolist() == [1.25, 0, 1.25]
+    result.hidden.sum().backward()
+    torch.testing.assert_close(
+        hidden.grad, (~padding).to(hidden).unsqueeze(-1).expand_as(hidden)
+    )
+
+
+@pytest.mark.parametrize("change", ["width", "padding", "expansion"])
+def test_token_route_rejects_replaced_positions(change):
+    cluster = _cluster(token=True, history=True)
+    first, _ = cluster.cluster.values()
+    if change == "expansion":
+        first.nucleus.model = _ExpandingProcessor(2).double().eval()
+    else:
+
+        def move(module, args, output):
+            if change == "width":
+                return replace(output, hidden=output.hidden[:, :-1])
+            return replace(
+                output, key_padding_mask=torch.tensor([[False, True, False]])
+            )
+
+        first.nucleus.model.register_forward_hook(move)
+    with pytest.raises(ValueError, match="TOKEN route ACT requires unchanged"):
+        cluster(TransformerEncoderLayerState(torch.zeros(1, 3, 4, dtype=torch.float64)))
 
 
 def test_changed_winners_share_mass_not_gates_and_only_survivors_depart(monkeypatch):
@@ -217,8 +481,9 @@ def test_two_round_cap_skips_predictors_and_fully_padded_images(monkeypatch):
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])
-def test_no_active_rows_preserves_masks_and_loss_without_sampling(batch_size):
-    cluster = _cluster(balance=0.01)
+@pytest.mark.parametrize("token", [False, True])
+def test_no_active_rows_preserves_masks_and_loss_without_sampling(batch_size, token):
+    cluster = _cluster(balance=0.01, token=token)
     cluster.entry_sampler = nn.Identity()
     state = TransformerEncoderLayerState(
         torch.ones(batch_size, 3, 4, dtype=torch.float64),
@@ -230,6 +495,9 @@ def test_no_active_rows_preserves_masks_and_loss_without_sampling(batch_size):
     assert not result.hidden.count_nonzero()
     assert not trace.entry_active_mask.any() and not trace.steps
     assert trace.entry_probabilities.shape == (batch_size, 2)
+    if token:
+        trace.validate_token_act()
+        assert not trace.token_valid_mask.any() and not trace.token_depth.any()
 
 
 def test_each_branch_queries_its_own_response_over_raw_masked_history(monkeypatch):

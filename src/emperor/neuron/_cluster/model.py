@@ -32,6 +32,7 @@ from emperor.neuron._evolution.policy import EvolutionPolicy
 from emperor.neuron._learning.batch import LocalLearningBatch
 from emperor.neuron._neuron.core import Neuron
 from emperor.neuron._options import (
+    NeuronHaltingGranularityOptions,
     NeuronHaltingOwnerOptions,
     NeuronSequenceRoutingOptions,
     NeuronUpdateOptions,
@@ -106,7 +107,13 @@ class NeuronCluster(Module):
         )
         self.learning_config = copy.deepcopy(self.cfg.learning_config)
         self.sequence_routing_mode = self.cfg.sequence_routing_mode
-        self.sequence_preserve_positions = bool(self.cfg.sequence_preserve_positions)
+        self.halting_granularity = (
+            self.cfg.halting_granularity or NeuronHaltingGranularityOptions.SEQUENCE
+        )
+        self.sequence_preserve_positions = (
+            self.halting_granularity is NeuronHaltingGranularityOptions.TOKEN
+            or bool(self.cfg.sequence_preserve_positions)
+        )
         self.routing_balance_loss_weight = self.cfg.routing_balance_loss_weight
         self.growth_local_maturity_flag = bool(self.cfg.growth_local_maturity_flag)
         self.entry_sampler_config = EntrySampler.resolve(self.cfg)
@@ -526,6 +533,8 @@ class NeuronCluster(Module):
     def __setstate__(self, state: dict[str, object]) -> None:
         self.VALIDATOR.validate_serialized_state(state)
         cast("_ModuleState", super()).__setstate__(state)
+        if "halting_granularity" not in state:
+            self.halting_granularity = NeuronHaltingGranularityOptions.SEQUENCE
         self.boundary.bind(self)
         if "boundary" not in state:
             self.replacement_configs = {}

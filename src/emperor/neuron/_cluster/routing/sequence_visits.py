@@ -13,6 +13,7 @@ from emperor.neuron._cluster.routing.state import (
     DestinationGroups,
     NeuronClusterRouteState,
 )
+from emperor.neuron._options import NeuronHaltingGranularityOptions
 from emperor.supervision import SupervisionContext
 
 if TYPE_CHECKING:
@@ -69,6 +70,8 @@ class SequenceVisits:
     def enter(
         self, state: TransformerEncoderLayerState, *, skip_empty: bool = False
     ) -> tuple[SequenceTokens, Tensor, Tensor, Tensor]:
+        if self.owner.halting_granularity is NeuronHaltingGranularityOptions.TOKEN:
+            SequenceTokens.VALIDATOR.validate_token_layout(state)
         tokens = SequenceTokens.from_state(
             state, preserve_positions=self.owner.sequence_preserve_positions
         )
@@ -121,10 +124,11 @@ class SequenceVisits:
         escaped: Tensor,
         loss: Tensor,
         *,
+        live: Tensor | None = None,
         prepare_gates: Callable[[list[int], Tensor, Tensor], Tensor] | None = None,
     ) -> CollectedRoutes:
         routes = NeuronClusterRouteState(
-            hidden=tokens.summary(),
+            hidden=tokens.summary(live),
             positions=positions,
             active_mask=active,
             escaped_mask=escaped,
@@ -147,6 +151,7 @@ class SequenceVisits:
         history: list[SequenceTokens],
         *,
         groups: DestinationGroups | None = None,
+        live: Tensor | None = None,
     ) -> SequenceBranches:
         if groups is None:
             groups = self.routing.group_valid_process_calls(coordinates, active)
@@ -166,10 +171,24 @@ class SequenceVisits:
                 # Its identity, visit and original row identify a message.
                 with scope.select_rows(rows, self.__visit_index):
                     result = self.process_neuron(neuron, incoming)
+            updates = live.index_select(0, rows) if live is not None else None
+            if updates is not None and self.history_enabled:
+                # The residual query sees the last raw value of a frozen token.
+                result = replace(
+                    result,
+                    hidden=torch.where(
+                        updates[..., None], result.hidden, incoming.hidden
+                    ),
+                )
             result = SequenceTokens.read_history(neuron, result, history, rows)
-            output = SequenceTokens.from_state(
-                result, preserve_positions=tokens.preserve_positions
-            )
+            if updates is None:
+                output = SequenceTokens.from_state(
+                    result, preserve_positions=tokens.preserve_positions
+                )
+            else:
+                # Mask before multiplying by route probabilities. Even a zero
+                # upstream derivative times a nonfinite proposal can be NaN.
+                output = incoming.update_live(result.hidden, updates)
             outputs.append(OccupiedBranch(rows, slots, output, neuron))
             loss = LayerState.sum_losses(loss, result.loss)
             self.routing.record_routed_training_call(neuron)
@@ -180,7 +199,10 @@ class SequenceVisits:
         self, neuron: Neuron, incoming: SequenceTokens
     ) -> TransformerEncoderLayerState:
         with self.routing.routed_processing_context():
-            result = incoming.restore_expanded_positions(neuron(incoming.state()))
+            result = neuron(incoming.state())
+            if self.owner.halting_granularity is NeuronHaltingGranularityOptions.TOKEN:
+                SequenceTokens.VALIDATOR.validate_token_layout(result, incoming)
+            result = incoming.restore_expanded_positions(result)
         if self.routing.local_maturity_enabled:
             hidden = self.routing.blend_birth_parent_output(
                 neuron,
