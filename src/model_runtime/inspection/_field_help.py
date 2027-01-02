@@ -37,7 +37,12 @@ EXPLICIT_FIELD_DESCRIPTIONS = {
     ),
     "CLUSTER_HALTING_OWNER": (
         "CLUSTER shares one route controller. WINNING_NEURON uses the occupied "
-        "winner's predictor on the pooled mixture and retains image ACT state."
+        "winner's predictor on the mixed response."
+    ),
+    "CLUSTER_HALTING_GRANULARITY": (
+        "SEQUENCE scores the pooled mixture once per image. TOKEN scores each live "
+        "position separately with the winning Neuron's ACT gate. All positions share "
+        "one route and keep their original order."
     ),
     "RECURRENT_HALTING_MODEL_OPTION": (
         "Choose LINEAR, LINEAR_STACK or ADAPTIVE_LINEAR for the per-position ACT predictor."

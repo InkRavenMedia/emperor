@@ -2,8 +2,10 @@
 
 import argparse
 import json
+from contextlib import ExitStack
 from dataclasses import replace
 from functools import cache
+from pathlib import Path
 
 import pytest
 import torch
@@ -256,11 +258,17 @@ def roles(cfg):
 def test_four_role_cli_contract():
     fields = {field.key: field for field in configuration_schema(PACKAGE).fields}
     assert fields["CLUSTER_HALTING_OWNER"].default == "CLUSTER"
+    granularity = fields["CLUSTER_HALTING_GRANULARITY"]
+    assert granularity.default == "SEQUENCE"
+    assert granularity.choices == ("SEQUENCE", "TOKEN")
+    rules = {rule.key: rule.values for rule in granularity.applicable_when}
+    assert rules["CLUSTER_HALTING_OWNER"] == ("WINNING_NEURON",)
     assert fields["CLUSTER_RESIDUAL_QUERY_MODEL_OPTION"].default is None
     for name in settings():
         if name.startswith(ROLES):
             assert name.upper() in fields, name
     cfg = resolve(settings())
+    assert cfg.experiment_config.encoder_config.halting_granularity.name == "SEQUENCE"
     for name, model in roles(cfg).items():
         assert isinstance(model, LayerStackConfig), name
         assert model.num_layers == (2 if name.endswith("halting") else 1)
@@ -268,6 +276,19 @@ def test_four_role_cli_contract():
             model.layer_config.layer_model_config.adaptive_augmentation_config.weight_config.num_experts
             == 12
         )
+
+
+def test_token_granularity_cli_scope_and_round_trip():
+    args = settings() | {"cluster_halting_granularity": "TOKEN"}
+    resolved = resolve(args)
+    assert resolved.experiment_config.encoder_config.halting_granularity.name == "TOKEN"
+    with pytest.raises(InspectionError, match="WINNING_NEURON"):
+        resolve(args | {"cluster_halting_owner": "CLUSTER"})
+    with pytest.raises(InspectionError, match="beam width one"):
+        resolve(args | {"cluster_beam_width": 2})
+    for package in ("gpt/expert_linear_adaptive", "linears/linear"):
+        supported = model_package(package).runtime_defaults_spec.supported_keys
+        assert "CLUSTER_HALTING_GRANULARITY" not in supported
 
 
 def build_role(cfg, name):
@@ -429,6 +450,7 @@ def test_full_synthetic_c10_c03():
         assert (
             details["halting"] is True and details["haltingOwner"] == "WINNING_NEURON"
         )
+        assert details["haltingGranularity"] == "SEQUENCE"
         assert details["routeQuery"] == "LayerStackConfig"
         gates, readers, seen = [], [], set()
 
@@ -541,6 +563,134 @@ def _check_joint_gradients(model, cluster, image, gates, readers):
         grads = [parameter.grad for parameter in params]
         assert any(g is not None and g.abs().sum() > 0 for g in grads)
         assert all(g is None or g.isfinite().all() for g in grads)
+
+
+def test_token_act_four_rings_and_both_image_heads():
+    """Run the joint BASELINE on one synthetic image with occupied destinations."""
+    example = Path(__file__).parents[2] / "fixtures/vit_025_token_act.json"
+    values = json.loads(example.read_text(encoding="utf-8"))
+    values["cluster_regions"] = json.dumps(values["cluster_regions"])
+    cfg = resolve(values)
+    with torch.random.fork_rng(), ExitStack() as hooks:
+        torch.manual_seed(225)
+        net = PACKAGE.build_model(cfg).network.eval()
+        cluster = net.encoder.transformer
+        assert cluster.halting_granularity.name == "TOKEN"
+        assert module_details(cluster)["haltingGranularity"] == "TOKEN"
+        assert cluster.max_steps == 9 and len(cluster.cluster) == 9
+        assert sum(p.numel() for p in net.parameters() if p.requires_grad) == 8879022
+
+        # Capacity does not populate any ring. Add one real site of each kind
+        # to this test instance, leaving the entry sampler on the original core.
+        for x in range(8, 12):
+            cluster.cluster[f"neuron_{x}_6_1"] = cluster.initialize_neuron(x, 6, 1)
+        sites = [cluster.cluster[f"neuron_{x}_6_1"] for x in range(7, 12)]
+        assert [site.nucleus_region_index for site in sites] == list(range(5))
+        destinations = iter(range(7, 12))
+
+        def occupied_pair(module, args, output):
+            hidden, weights, coords, loss = output
+            x = next(destinations)
+            pair = coords.new_tensor([[[x, 6, 1], [x - 1, 6, 1]]])
+            return hidden, weights.sort(descending=True).values, pair, loss
+
+        scores, inputs, traced = [], [], []
+
+        def stagger(module, args, output):
+            # Keep the adaptive predictors differentiable. Each score is near
+            # 0.23 except the second score for CLS and patch 1, near 0.86.
+            logits = output.hidden.tanh() * 0.02 - 1.2
+            if len(scores) == 1:
+                logits[:2] += 3
+            scores.append(logits.sigmoid())
+            return replace(output, hidden=logits)
+
+        def capture(module, args, output):
+            traced.append(output)
+            return output[0]
+
+        def watch(module, values):
+            def observe(module, args):
+                values.append(args[0].hidden.detach())
+
+            hooks.enter_context(module.register_forward_pre_hook(observe))
+
+        hooks.enter_context(cluster.register_forward_pre_hook(lambda _, a: (*a, True)))
+        hooks.enter_context(cluster.register_forward_hook(capture))
+        for site in cluster.cluster.values():
+            assert site.sequence_compressor.option.name == "TOKEN_MIXER"
+            hooks.enter_context(site.terminal.register_forward_hook(occupied_pair))
+        for site in sites:
+            gate = site.route_halting_model.halting_gate_model
+            watch(gate, inputs)
+            hooks.enter_context(gate.register_forward_hook(stagger))
+
+        # Advance only the synthetic standard site's local schedule so inner
+        # ACT reaches a nonfinal score after restoring the 12-position block.
+        standard = sites[2].nucleus.model
+        standard.recurrent_iteration_schedule.forward_call_progress.fill_(50000)
+        assert standard.step.compressor.option.name == "TOKEN_MIXER"
+        inner_gate = standard.pipeline.halting.model.halting_gate_model
+        latent, block, inner, context, queries = [], [], [], [], []
+        watch(sites[2].nucleus, latent)
+        watch(standard.step.block_model, block)
+        watch(inner_gate, inner)
+        for site in sites[2:]:
+            watch(site, context)
+            watch(site.sequence_residual.query_model, queries)
+        image = torch.randn(1, 3, 32, 32, requires_grad=True)
+        logits, rgb, auxiliary = net(image)
+        assert logits.shape == (1, 1140) and rgb.shape == image.shape
+        assert all(t is None or t.isfinite().all() for t in (logits, rgb, auxiliary))
+        assert {x.shape for x in latent} == {(1, 32, 32)}
+        assert {x.shape for x in block} == {(1, 12, 32)}
+        assert inner[0].shape == (32, 32)
+        assert [len(x) for x in inputs] == [101, 101, 99, 99, 99]
+        ((encoded, trace),) = traced
+        trace.validate_token_act()
+        assert trace.token_depth.tolist() == [[3, 3] + [6] * 99]
+        assert not trace.entry_token_act.gate_scored_mask.any()
+        halts = [s.token_act.threshold_halt_mask.sum().item() for s in trace.steps]
+        assert halts == [0, 2, 0, 0, 99]
+
+        # Every later branch and residual reads the final raw CLS and patch 1.
+        # Only the readout uses their frozen weighted answers.
+        assert len(context) == len(queries) == 5
+        for hidden in context + queries:
+            assert hidden.shape == (1, 101, 32)
+            torch.testing.assert_close(hidden[0, :2], inputs[1][:2])
+        first = scores[0][:2]
+        expected = first * inputs[0][:2] + (1 - first) * inputs[1][:2]
+        torch.testing.assert_close(encoded.hidden[0, :2], expected)
+        masses = torch.stack([p[-99:] for p in scores[:-1]])
+        patches = torch.stack([x[-99:] for x in inputs])
+        expected = (masses * patches[:-1]).sum(0) + (1 - masses.sum(0)) * patches[-1]
+        torch.testing.assert_close(encoded.hidden[0, 2:], expected)
+
+        # Inspect the readout boundary before propagating through the shared
+        # dense context. Only position zero feeds the classifier.
+        classification = logits.square().mean()
+        reconstruction = rgb.square().mean()
+        (cls_grad,) = torch.autograd.grad(
+            classification, encoded.hidden, retain_graph=True
+        )
+        (patch_grad,) = torch.autograd.grad(
+            reconstruction, encoded.hidden, retain_graph=True
+        )
+        assert cls_grad[:, 0].any() and not cls_grad[:, 1:].any()
+        assert not patch_grad[:, 0].any() and patch_grad[:, 1:].any(dim=-1).all()
+        (classification + reconstruction).backward()
+        assert image.grad.isfinite().all() and image.grad.any()
+        for module in (
+            net.classifier,
+            net.decoder,
+            sites[0].route_halting_model,
+            sites[2].sequence_residual.query_model,
+            inner_gate,
+        ):
+            grads = [p.grad for p in module.parameters() if p.grad is not None]
+            assert any(g.any() for g in grads)
+            assert all(g.isfinite().all() for g in grads)
 
 
 def test_mixed_cli_architectures_and_independent_generators():
@@ -722,7 +872,6 @@ def test_disallowed_role_combinations():
 def test_documented_inspection_arguments():
     import re
     import shlex
-    from pathlib import Path
 
     from models.inspection_cli import _resolve_inspection_request
 
