@@ -5,6 +5,7 @@ from math import isfinite
 from typing import cast
 from unittest.mock import Mock, patch
 
+import pytest
 import torch
 from lightning import LightningModule, Trainer
 from torch import nn
@@ -20,6 +21,7 @@ from emperor.sampler import CentroidRouterConfig
 from emperor.transformer import TransformerEncoderLayerState
 from unit.test_neuron import NeuronTestCase, ScriptedSampler
 from unit.test_neuron_cluster_monitor import FakeExperiment, FakeLightningModule
+from unit.test_neuron_winner_route_act import _cluster, _Departures, _Scores
 from unit.test_transformer import encoder_stack
 
 
@@ -68,6 +70,161 @@ class TestNeuronMonitorIntegrity(NeuronTestCase):
         cluster(torch.ones(2, self.input_dim))
         self.assertIn("route/depth_mean", self.emit())
         self.assertEqual(self.experiment.histograms[0][2], 22)
+
+    def test_token_act_counts_mixed_exits_once_and_keeps_cls_depth_separate(self):
+        cluster = _cluster(token=True)
+        first, second = cluster.cluster.values()
+        # Two images finish CLS and later force or escape the last patch.
+        # The third finishes at threshold and the fourth is entirely padding.
+        real = (1, 2, 0.75)
+        _Departures(first, [real] * 3, [real] * 3, [real, (0, 2, 0.75)])
+        _Departures(second)
+        padding = torch.tensor(
+            [
+                [False, True, False],
+                [False, False, True],
+                [True, False, True],
+                [True, True, True],
+            ]
+        )
+        self.attach(cluster)
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            _Scores(
+                monkeypatch,
+                first,
+                [0.6, 0.2, 0.6, 0.2, 0.6],
+                [0.45, 0.3, 0.45, 0.3, 0.45],
+            )
+            _, trace = cluster(
+                TransformerEncoderLayerState(
+                    torch.ones(4, 3, 4, dtype=torch.float64), key_padding_mask=padding
+                ),
+                return_trace=True,
+            )
+        trace.validate_token_act()
+        self.assertIsNone(trace.entry_gate_scored_mask)
+        torch.testing.assert_close(trace.token_valid_mask, ~padding)
+        self.assertEqual(
+            trace.token_depth.tolist(),
+            [[3, 0, 4], [3, 4, 0], [0, 3, 0], [0, 0, 0]],
+        )
+        second_visit, third, cap = (s.token_act for s in trace.steps)
+        self.assertEqual(second_visit.gate_scored_count.tolist(), [2, 2, 1, 0])
+        self.assertEqual(third.threshold_halt_count.tolist(), [1, 1, 1, 0])
+        self.assertEqual(third.threshold_with_prior_mass_count.tolist(), [1, 1, 1, 0])
+        self.assertEqual(cap.live_count.tolist(), [1, 1, 0, 0])
+        self.assertEqual(cap.forced_halt_count.tolist(), [1, 0, 0, 0])
+        self.assertEqual(cap.escaped_count.tolist(), [0, 1, 0, 0])
+
+        # A trace consumer cannot corrupt the monitor's private snapshot.
+        cap.escaped_mask[1, 0] = True
+        with self.assertRaisesRegex(ValueError, "exactly once"):
+            trace.validate_token_act()
+        metrics = self.emit()
+        self.assertNotIn("route/gate_scored_count", metrics)
+        for name, count in {
+            "token_valid": 5,
+            "token_live": 17,
+            "token_gate_scored": 10,
+            "token_ever_scored": 5,
+            "token_contributing_score": 5,
+            "token_threshold_halt": 3,
+            "token_threshold_with_prior_mass": 3,
+            "token_forced_halt": 1,
+            "token_escaped": 1,
+            "cls_valid": 2,
+            "image_valid": 3,
+            "image_ever_scored": 3,
+            "image_mixed": 2,
+            "image_threshold_halt": 1,
+            "image_forced_halt": 1,
+            "image_winner_escape": 1,
+            "image_escaped_before_score": 0,
+        }.items():
+            self.assertEqual(metrics[f"route/{name}_count"], count, name)
+        self.assertAlmostEqual(metrics["route/token_depth_mean"], 17 / 5, places=6)
+        self.assertEqual(metrics["route/token_depth_max"], 4)
+        self.assertEqual(metrics["route/cls_depth_mean"], 3)
+        self.assertAlmostEqual(metrics["route/depth_mean"], 11 / 3, places=6)
+
+    def test_threshold_on_first_score_has_no_prior_mass(self):
+        cluster = _cluster(token=True, minimum=1)
+        first, _ = cluster.cluster.values()
+        self.attach(cluster)
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            _Scores(monkeypatch, first, [0.9999])
+            _, trace = cluster(
+                TransformerEncoderLayerState(torch.ones(1, 1, 4, dtype=torch.float64)),
+                return_trace=True,
+            )
+        self.assertFalse(trace.steps)
+        metrics = self.emit()
+        self.assertEqual(metrics["route/token_threshold_halt_count"], 1)
+        self.assertEqual(metrics["route/token_threshold_with_prior_mass_count"], 0)
+        trace.entry_token_act.threshold_with_prior_mass_mask.fill_(True)
+        with self.assertRaisesRegex(ValueError, "exactly once"):
+            trace.validate_token_act()
+
+    def test_scored_position_with_zero_sigmoid_mass_is_not_a_prior_contributor(self):
+        cluster = _cluster(token=True, minimum=1)
+        first, _ = cluster.cluster.values()
+        _Departures(first, [(1, 2, 0.75)])
+        self.attach(cluster)
+        # A finite logit can underflow to a zero sigmoid. Both tokens cross
+        # on their second score, but only the second spent mass previously.
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            scores = _Scores(monkeypatch, first, [0.5, 0.5], [0.9999, 0.9999])
+            with torch.no_grad():
+                scores.logits[0][0] = -1000
+            cluster(
+                TransformerEncoderLayerState(torch.ones(1, 2, 4, dtype=torch.float64))
+            )
+        metrics = self.emit()
+        self.assertEqual(metrics["route/token_gate_scored_count"], 4)
+        self.assertEqual(metrics["route/token_threshold_halt_count"], 2)
+        self.assertEqual(metrics["route/token_threshold_with_prior_mass_count"], 1)
+
+    def test_token_act_separates_sparse_escape_before_scoring_from_halting(self):
+        cluster = _cluster(token=True)
+        first, _ = cluster.cluster.values()
+        _Departures(first, [(0, 2, 0.75)])
+        self.attach(cluster)
+        cluster(TransformerEncoderLayerState(torch.ones(1, 3, 4, dtype=torch.float64)))
+        metrics = self.emit()
+        self.assertEqual(metrics["route/image_escaped_before_score_count"], 1)
+        self.assertEqual(metrics["route/token_escaped_count"], 3)
+        self.assertEqual(metrics["route/token_gate_scored_count"], 0)
+        self.assertEqual(metrics["route/token_threshold_halt_count"], 0)
+        self.assertEqual(metrics["route/token_forced_halt_count"], 0)
+        self.assertEqual(metrics["route/token_depth_mean"], 2)
+
+    def test_empty_token_act_has_no_terminal_events_or_nonfinite_metrics(self):
+        cluster = _cluster(token=True)
+        self.attach(cluster)
+        for batch in (0, 2):
+            _, trace = cluster(
+                TransformerEncoderLayerState(
+                    torch.ones(batch, 3, 4, dtype=torch.float64),
+                    key_padding_mask=torch.ones(batch, 3, dtype=torch.bool),
+                ),
+                return_trace=True,
+            )
+            trace.validate_token_act()
+            self.assertFalse(trace.steps)
+            self.assertEqual(trace.token_depth.shape, (batch, 3))
+            self.assertFalse(trace.token_depth.any())
+            self.module.logged_scalars.clear()
+            metrics = self.emit()
+            self.assertNotIn("route/depth_mean", metrics)
+            self.assertEqual(metrics["route/token_valid_count"], 0)
+            self.assertTrue(
+                all(v == 0 for k, v in metrics.items() if k.startswith("route/"))
+            )
+            trace.entry_token_act = replace(
+                trace.entry_token_act, live_mask=torch.ones(batch, 2, dtype=torch.bool)
+            )
+            with self.assertRaisesRegex(ValueError, "aligned Boolean"):
+                trace.validate_token_act()
 
     def test_nested_growth_and_pruning_update_monitors_before_emission(self):
         state = TransformerEncoderLayerState(torch.ones(1, 3, 4))

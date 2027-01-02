@@ -123,18 +123,30 @@ class NeuronDiagnostics:
         cls,
         trace: "NeuronClusterTrace",
     ) -> RouteDiagnosticMetrics | None:
-        if trace.entry_active_mask.numel() == 0:
+        token_valid = trace.token_valid_mask
+        # Sequence active masks describe departures. Count the entering row
+        # instead for token ACT, including routes that escape on entry.
+        entered = (
+            trace.entry_active_mask if token_valid is None else token_valid.any(dim=1)
+        )
+        rows = slice(None) if token_valid is None else entered.nonzero(as_tuple=True)[0]
+        route_depth = entered[rows].detach().float()
+        if not route_depth.numel():
             return None
-        route_depth = trace.entry_active_mask.detach().float()
         survival_stages = [route_depth.mean()]
-        escape_masks = [trace.entry_escape_mask]
-        valid_masks = [trace.entry_valid_mask]
+        escape_masks = [trace.entry_escape_mask[rows]]
+        valid_masks = [trace.entry_valid_mask[rows]]
         for route_step in trace.steps:
-            active = route_step.active_mask.detach().float()
+            visiting = (
+                route_step.active_mask
+                if route_step.token_act is None
+                else route_step.token_act.live_mask.any(dim=1)
+            )
+            active = visiting[rows].detach().float()
             route_depth = route_depth + active
             survival_stages.append(active.mean())
-            escape_masks.append(route_step.escape_mask)
-            valid_masks.append(route_step.valid_mask)
+            escape_masks.append(route_step.escape_mask[rows])
+            valid_masks.append(route_step.valid_mask[rows])
         final_halt_mask = (
             trace.steps[-1].halt_mask if trace.steps else trace.entry_halt_mask
         )
@@ -143,13 +155,15 @@ class NeuronDiagnostics:
             recurrent_steps=float(len(trace.steps)),
             escape_fraction=cls._average_mask_fraction(escape_masks),
             valid_fraction=cls._average_mask_fraction(valid_masks),
-            halted_fraction=final_halt_mask.detach().float().mean(),
+            halted_fraction=final_halt_mask[rows].detach().float().mean(),
             active_neuron_count=cls._count_active_neurons(trace),
             survival=torch.stack(survival_stages),
         )
 
-    @staticmethod
-    def calculate_winner_act(trace: "NeuronClusterTrace") -> dict[str, Tensor]:
+    @classmethod
+    def calculate_winner_act(cls, trace: "NeuronClusterTrace") -> dict[str, Tensor]:
+        if trace.entry_token_act is not None:
+            return cls._token_act(trace)
         scored = trace.entry_gate_scored_mask
         if scored is None or not scored.numel():
             return {}
@@ -182,6 +196,65 @@ class NeuronDiagnostics:
             "winner_escape_count": escaped.sum().float(),
         }
 
+    @staticmethod
+    def _token_act(trace: "NeuronClusterTrace") -> dict[str, Tensor]:
+        trace.validate_token_act()
+        entry = trace.entry_token_act
+        depth = trace.token_depth
+        assert entry is not None and depth is not None
+        scores = entry.gate_scored_mask.long()
+        threshold = entry.threshold_halt_mask
+        prior_mass = entry.threshold_with_prior_mass_mask
+        forced = entry.forced_halt_mask
+        escaped = entry.escaped_mask
+        for step in trace.steps:
+            visit = step.token_act
+            assert visit is not None
+            scores = scores + visit.gate_scored_mask
+            threshold = threshold | visit.threshold_halt_mask
+            prior_mass = prior_mass | visit.threshold_with_prior_mass_mask
+            forced = forced | visit.forced_halt_mask
+            escaped = escaped | visit.escaped_mask
+
+        # Only the escaping position loses its earlier contributions. A
+        # threshold crossing consumes the remainder without weighting its logit.
+        contributing = (scores - threshold.long()).masked_fill(escaped, 0)
+        valid = entry.live_mask
+        valid_count = valid.sum().float()
+        cls_count = valid[:, :1].sum().float()
+        live_count = depth.sum().float()
+        image_valid = valid.any(dim=1)
+        image_scored = scores.any(dim=1)
+        image_forced = forced.any(dim=1)
+        image_escape = escaped.any(dim=1)
+        # The last live positions determine the image exit. Mixed images
+        # additionally had a threshold halt on an earlier visit.
+        late = image_forced | image_escape
+        return {
+            "token_valid_count": valid_count,
+            "token_live_count": live_count,
+            "token_gate_scored_count": scores.sum().float(),
+            "token_ever_scored_count": (scores > 0).sum().float(),
+            "token_contributing_score_count": contributing.sum().float(),
+            "token_threshold_halt_count": threshold.sum().float(),
+            "token_threshold_with_prior_mass_count": prior_mass.sum().float(),
+            "token_forced_halt_count": forced.sum().float(),
+            "token_escaped_count": escaped.sum().float(),
+            "token_depth_mean": live_count / valid_count.clamp_min(1),
+            "token_depth_max": depth.max().float() if depth.numel() else live_count,
+            "cls_valid_count": cls_count,
+            "cls_depth_mean": depth[:, :1].sum().float() / cls_count.clamp_min(1),
+            "image_valid_count": image_valid.sum().float(),
+            "image_ever_scored_count": image_scored.sum().float(),
+            "image_threshold_halt_count": (image_valid & ~late).sum().float(),
+            "image_forced_halt_count": image_forced.sum().float(),
+            "image_winner_escape_count": image_escape.sum().float(),
+            "image_escaped_before_score_count": (image_escape & ~image_scored)
+            .sum()
+            .float(),
+            "image_mixed_count": (threshold.any(dim=1) & late).sum().float(),
+        }
+
     @classmethod
     def calculate_entry_routing(
         cls,
@@ -189,6 +262,10 @@ class NeuronDiagnostics:
     ) -> EntryRoutingMetrics | None:
         gates = trace.entry_probabilities.detach()
         if not gates.numel() or not (torch.isfinite(gates) & (gates >= 0)).all():
+            return None
+        token_valid = trace.token_valid_mask
+        rows = slice(None) if token_valid is None else token_valid.any(dim=1)
+        if isinstance(rows, Tensor) and not rows.any():
             return None
         if gates.size(-1) == 1:
             normalized = (gates > 0).float()
@@ -199,7 +276,9 @@ class NeuronDiagnostics:
             scaled = gates / gates.amax(dim=-1, keepdim=True).clamp_min(1)
             mass = scaled.sum(dim=-1, keepdim=True)
             normalized = (scaled / mass.masked_fill(mass == 0, 1)).float()
-            mean_entropy = cls._distribution_entropy(normalized, dimension=-1).mean()
+            mean_entropy = cls._distribution_entropy(
+                normalized[rows], dimension=-1
+            ).mean()
         marginal_entry_probabilities = cls._entry_destination_mass(trace, normalized)
         marginal_entry_probabilities = (
             marginal_entry_probabilities
